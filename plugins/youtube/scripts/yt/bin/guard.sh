@@ -60,8 +60,8 @@
 # Codex fa passare il comando se l'hook non parte o va in errore: yt-config (codex_guard) dice se l'hook ha visto il
 # thread negli ultimi minuti (ogni chiamata dell'hook rinfresca il marcatore).
 #
-# Analisi: tokenizzazione shell (shlex) per comandi semplici, pipe, cd, assegnazioni, bash -c/eval;
-# se la tokenizzazione fallisce si applicano controlli conservativi sul testo grezzo.
+# Analisi: tokenizzazione shell (shlex) per comandi semplici, pipe, cd, assegnazioni, bash -c/eval, $(…) e `…`
+# (anche tra "…", in ${…}, nell'aritmetica e negli here-doc senza apici); se fallisce, controlli prudenti sul testo.
 # Test: "${CLAUDE_PLUGIN_ROOT}"/scripts/yt/bin/guard.sh --selftest (lo esegue anche yt-doctor) · --help: queste regole
 set -u
 
@@ -371,6 +371,500 @@ def tokenize(cmd):
     return list(lex)
 
 
+# ── sostituzioni di comando (D7.1) ──────────────────────────────────────────
+# shlex lascia dentro una sola parola $(…) e `…` tra virgolette doppie, in ${…} e `…` anche senza virgolette, e
+# strip_heredocs toglie i corpi degli here-doc: la shell però li esegue. extract_substitutions() ne estrae i corpi,
+# che analyze() e codex_walk() controllano come comandi al livello successivo (depth + 1).
+WORD_BREAK = " \t\n;&|()<>"                         # dopo questi caratteri (o a inizio testo) comincia una parola
+COMMENT_AFTER = " \t\n;&|"                          # # apre un commento solo dopo questi (zsh: a(#… è un glob)
+IN_WORD = re.compile(r"\sin(?=\s|$)")              # la parola «in» di case … in (vedi SubstScan.command)
+CASE_WORD = re.compile(r"(?:^|[\s;&|(`])case\s")    # c'è un «case»: anche la lettura senza case … esac
+CMD_KEYWORD = re.compile(r"(?:then|do|else|elif|if|while|until|time|\{|!)(?=[\s;&|()<>]|$)")   # dopo: un comando
+BACKTICK_ESC = re.compile(r"\\([$`\\])")            # dentro `…` la barra toglie il valore speciale solo a $ ` \
+BACKTICK_ESC_DQ = re.compile(r"\\([$`\\\"])")       # … e, con `…` dentro "…", anche a "
+DEQUOTE = re.compile(r"\$(?=')|['\"\\]")            # una parola senza apici, virgolette e barre (per gli indici)
+SUBSCRIPT_SUBST = re.compile(r"\[[^\]]*(?:\$\(|`)")  # a[ … $(…) … ]: indice di array con una sostituzione
+HEREDOC_END = " \t\n;&|()<>"                        # dove finisce la parola del delimitatore di un here-doc
+ZSH_EVAL_FLAG = re.compile(r"\$\{\([^)}]*e[^)}]*\)")   # zsh ${(e)…}: rivaluta il valore come codice
+# Lettura «cieca» in più (gli apici singoli, $'…', i commenti e i corpi degli here-doc non proteggono niente) quando
+# c'è un costrutto su cui shell e versioni leggono gli apici in modo diverso: ${…'…'} (bash 3.2 con $'…' e "…" dentro
+# "${…}" chiude le virgolette dove nessuna lettura se lo aspetta)
+BLIND_GATE = re.compile(r"\$\{[^}]*'")
+SCAN_NEST_MAX = 100                                 # "…", $(…), ${…} uno dentro l'altro: oltre si blocca
+NEST_MAX = 8                                        # livelli di bash -c, eval, find -exec, lanciatori e $(…)
+
+
+class ScanTooDeep(Exception):
+    pass
+
+
+def scan_nested(method):
+    """Conta gli annidamenti di SubstScan (ogni ciclo di ricorsione passa da dquote, dollar o arith): un testo
+    costruito apposta non deve arrivare al limite di ricorsione di Python, che finirebbe nel controllo prudente."""
+    def wrapper(self, *args, **kwargs):
+        self.nest += 1
+        if self.nest > SCAN_NEST_MAX:
+            raise ScanTooDeep()
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            self.nest -= 1
+    return wrapper
+
+
+class SubstScan:
+    """Una lettura del testo per extract_substitutions(): raccoglie i corpi di $(…), $((…)) e `…` del primo livello
+    (quelli annidati restano dentro i corpi e li trova l'analisi del livello successivo). Fuori dalle sostituzioni
+    restano solo gli apici singoli fuori da "…", $'…', i commenti (# a inizio parola, come per bash e zsh -c) e i
+    corpi degli here-doc con il delimitatore tra apici; ma dove la shell valuta il testo come aritmetica ($((…)),
+    ((…)), $[…], indici a[…], ${…}) gli apici non proteggono le sostituzioni.
+    zsh_brace: dentro "${…}" gli apici sono caratteri qualsiasi (zsh) invece di nascondere la } (bash).
+    live_escapes: dentro "…" \\$( e \\` contano come vivi (prudenza, D7.1); senza, valgono come per bash (letterali),
+    così una \\` letterale non si «mangia» la ` che apre una sostituzione vera.
+    case_pos: «case» in posizione di comando apre un case … esac (le sue «pattern)» non chiudono $( … )); senza, ogni )
+    chiude. blind: lettura cieca (vedi BLIND_GATE). Un'apertura senza chiusura vale fino alla fine del testo (gli
+    apici: come carattere); \\⏎ si salta dentro gli operatori ($\\⏎(, <\\⏎<). Solleva solo ScanTooDeep."""
+
+    def __init__(self, text, zsh_brace=False, live_escapes=True, case_pos=True, blind=False):
+        self.s, self.n = text, len(text)
+        self.zsh_brace, self.live_escapes, self.case_pos, self.blind = zsh_brace, live_escapes, case_pos, blind
+        self.level = self.nest = 0
+        self.bodies, self.sites = [], []    # corpi e punto del testo in cui stanno
+        self.base = None                    # sottolettura (live): i suoi corpi stanno nel punto del testo di sopra
+        self.multi_at = None                # al livello 0: inizio del primo comando dopo ; ⏎ || o & (vedi analyze)
+        last_in = None
+        for last_in in IN_WORD.finditer(text):
+            pass
+        self.last_in = last_in.start() if last_in else -1   # «case» apre un case … esac se dopo c'è un «in»
+
+    def found(self, body, at):
+        if self.level == 0 and body.strip():
+            self.bodies.append(body)
+            self.sites.append(at if self.base is None else self.base)
+
+    def live(self, text, at):
+        """Testo in cui la shell espande tutto (indice di array, aritmetica, corpo di un here-doc senza apici), che sta
+        nel punto at: i suoi $(…), `…` e ${…} valgono come sostituzioni a questo livello."""
+        if "$" in text or "`" in text:
+            subst_spend(len(text) // SCAN_COST + 4)
+            sc = SubstScan(text, self.zsh_brace, self.live_escapes, self.case_pos, self.blind)
+            sc.level, sc.nest, sc.base = self.level, self.nest, at if self.base is None else self.base
+            sc.dquote(0, heredoc=True)
+            self.bodies += sc.bodies
+            self.sites += sc.sites
+
+    def cont(self, i):
+        """Salta le continuazioni di riga (\\⏎) da i: per la shell $\\⏎( è $( e <\\⏎< è <<."""
+        while self.s.startswith("\\\n", i):
+            i += 2
+        return i
+
+    def word(self, a, b):
+        """Parola s[a:b] fuori dalle virgolette: se, tolti apici e barre, ha un indice a[…] con $( o ` (let, read,
+        declare, printf -v, [[ … -eq … ]], $((var)) e a[…]=… lo valutano come aritmetica, dove gli apici non
+        proteggono), le sostituzioni del testo senza apici contano."""
+        w = self.s[a:b]
+        if "[" in w:
+            v = DEQUOTE.sub("", w)
+            if SUBSCRIPT_SUBST.search(v):
+                self.live(v, a)
+
+    def command(self, i, close=False):
+        """Testo di comando: fuori dalle virgolette o, con close, dentro $( … ). → indice della ) che lo chiude.
+        Le «pattern)» di un case … esac non chiudono $( … ) (zsh e bash 5 lo eseguono). Gli here-doc (<<, <<-, non
+        <<<) si leggono alla fine della riga; quelli aperti dentro $( … ) restano dentro (bash e zsh non prendono il
+        corpo dalle righe dopo la ))."""
+        s, n, blind = self.s, self.n, self.blind
+        top, begin = not close and self.level == 0, i
+        depth = case = 0
+        word = comment = cmd = True                     # qui comincia una parola / # apre un commento / un comando
+        sep = False
+        pending, wstart = [], None
+        while i < n:
+            c = s[i]
+            start, comment_ok = word, comment
+            word = comment = False                      # dopo \;, '…', "…", $(…) la parola continua
+            if c in WORD_BREAK:
+                if wstart is not None:
+                    self.word(wstart, i)
+                    wstart = None
+            elif start:
+                wstart = i
+                if top and sep and self.multi_at is None:
+                    self.multi_at = i
+                if close and self.case_pos:
+                    if cmd and s.startswith("case", i) and s[i + 4:i + 5].isspace() and self.last_in > i + 4:
+                        case += 1
+                    elif case and s.startswith("esac", i) and (i + 4 == n or s[i + 4] in WORD_BREAK):
+                        case -= 1
+                cmd = bool(CMD_KEYWORD.match(s, i))
+            if c == "\\":
+                i += 1 if blind and s[i + 1:i + 2] in ("$", "`") else 2
+            elif c == "'" and not blind:
+                j = s.find("'", i + 1)
+                i = j + 1 if j >= 0 else i + 1          # apice senza chiusura: un carattere qualsiasi
+            elif c == '"':
+                i = self.dquote(i + 1) + 1
+            elif c == "`":
+                i = self.backtick(i, False)
+            elif c == "$":
+                i = self.dollar(i, False)
+            elif c == "#" and comment_ok and not blind:
+                j = s.find("\n", i)
+                i = n if j < 0 else j
+            elif c == "<" and not blind and s.startswith("<", self.cont(i + 1)):
+                j = self.cont(self.cont(i + 1) + 1)
+                i = j + 1 if s.startswith("<", j) else self.heredoc_op(j, pending)   # <<< here-string: niente corpo
+                word = True
+            else:
+                word, comment = c in WORD_BREAK, c in COMMENT_AFTER
+                if c in ";&|()\n":
+                    cmd = True
+                    if top and not sep and (c in ";\n" or (c == "|" and s[i + 1:i + 2] == "|") or (
+                            c == "&" and s[i - 1:i] not in ("&", "<", ">", "|") and s[i + 1:i + 2] not in ("&", ">"))):
+                        sep = True
+                    if c == "(" and s.startswith("(", self.cont(i + 1)):
+                        self.arith(self.cont(i + 1) + 1, ")")   # (( … )) e for (( … )): interno aritmetico
+                if close:
+                    if c == "(":
+                        depth += 1
+                    elif c == ")":
+                        if depth:
+                            depth -= 1
+                        elif not case:
+                            if wstart is not None:
+                                self.word(wstart, i)
+                            subst_spend((i - begin) // SCAN_COST + 4)
+                            return i
+                if c == "\n" and pending:
+                    i = self.heredocs(i + 1, pending)
+                    pending = []
+                    continue
+                i += 1
+        if wstart is not None:
+            self.word(wstart, n)
+        if close:
+            subst_spend((n - begin) // SCAN_COST + 4)
+        return n
+
+    def heredoc_op(self, i, pending):
+        """Dopo << in i: <<- e il delimitatore (con apici, virgolette o \\ è «citato» e il corpo è letterale), messo tra
+        gli here-doc della riga. → indice dopo la parola."""
+        s, n = self.s, self.n
+        dash = s.startswith("-", i)
+        if dash:
+            i = self.cont(i + 1)
+        while i < n and s[i] in " \t":
+            i += 1
+        word, quoted = [], False
+        while i < n and s[i] not in HEREDOC_END:
+            c = s[i]
+            if c == "\\":
+                if s.startswith("\n", i + 1):           # \⏎ dentro la parola: la continua
+                    i += 2
+                    continue
+                quoted = True
+                word.append(s[i + 1:i + 2])
+                i += 2
+            elif c in "'\"" or (c == "$" and s.startswith("'", i + 1)):
+                quoted = True
+                q = "'" if c != '"' else '"'
+                a = i + (2 if c == "$" else 1)
+                j = s.find(q, a)
+                j = n if j < 0 else j
+                word.append(s[a:j])
+                i = j + 1
+            else:
+                word.append(c)
+                i += 1
+        if word or quoted:
+            pending.append((dash, "".join(word), quoted))
+        return i
+
+    def heredocs(self, i, pending):
+        """Corpi degli here-doc della riga appena finita, da i (la riga dopo). Senza apici il corpo è testo vivo e \\⏎
+        unisce le righe anche per il confronto con il delimitatore; con gli apici è letterale. Senza delimitatore il
+        corpo va fino in fondo. → indice dopo l'ultimo delimitatore."""
+        s, n = self.s, self.n
+        for dash, delim, quoted in pending:
+            body, start = [], i
+            while i < n:
+                parts = []
+                while True:
+                    j = s.find("\n", i)
+                    seg = s[i:n if j < 0 else j]
+                    i = n if j < 0 else j + 1
+                    if quoted or j < 0 or not (len(seg) - len(seg.rstrip("\\"))) % 2:
+                        parts.append(seg)
+                        break
+                    parts.append(seg[:-1])
+                line = "".join(parts)
+                if (line.lstrip("\t") if dash else line) == delim:
+                    break
+                body.append(line)
+            if not quoted and body:
+                self.live("\n".join(body), start)
+        return i
+
+    @scan_nested
+    def dquote(self, i, heredoc=False):
+        """Dentro "…" (heredoc: corpo di un here-doc senza apici, dove " è un carattere qualsiasi): gli apici non
+        proteggono niente; \\$( e \\` vedi live_escapes. → indice della " di chiusura."""
+        s, n = self.s, self.n
+        while i < n:
+            c = s[i]
+            if c == "\\":
+                nxt = s[i + 1:i + 2]
+                if nxt == "`" and self.live_escapes:
+                    i = self.backtick(i + 1, True, True)
+                elif nxt in ('"', "\\", "`", "$", "\n"):
+                    i += 1 if nxt == "$" and self.live_escapes else 2
+                else:
+                    i += 1
+            elif c == '"' and not heredoc:
+                return i
+            elif c == "`":
+                i = self.backtick(i, False, True)
+            elif c == "$":
+                i = self.dollar(i, True)
+            else:
+                i += 1
+        return n
+
+    def backtick(self, i, escaped, dq=False):
+        """`…` dalla ` d'apertura in i. Aperta da \\` dentro "…" (escaped) si chiude alla ` seguente anche se ha la
+        barra; altrimenti a quella senza barra (\\` annida). Con dq (dentro "…") il corpo vale anche con \\" → ".
+        → indice dopo la chiusura."""
+        s, n = self.s, self.n
+        j = i + 1
+        while j < n and s[j] != "`":
+            if s[j] == "\\" and j + 1 < n:
+                if escaped and s[j + 1] == "`":
+                    break
+                j += 2
+            else:
+                j += 1
+        raw = s[i + 1:j]
+        self.found(BACKTICK_ESC.sub(r"\1", raw), i)
+        if dq and '\\"' in raw:
+            self.found(BACKTICK_ESC_DQ.sub(r"\1", raw), i)
+        if j < n and s[j] == "\\":
+            j += 1
+        return j + 1
+
+    @scan_nested
+    def dollar(self, i, quoted):
+        """$ in i: $( … ), $(( … )) e $[ … ] (interno aritmetico; $(( … ) …) è anche un comando), ${ … }, $$ (il PID),
+        $'…' fuori da "…". → indice dopo il costrutto."""
+        s, n = self.s, self.n
+        j = self.cont(i + 1)
+        nxt = s[j:j + 1]
+        if nxt == "(":
+            k = self.cont(j + 1)
+            if s.startswith("(", k):
+                end = self.cont(self.arith(k + 1, ")") + 1)
+                if s.startswith(")", end):              # $(( … )): solo aritmetica (bash e zsh)
+                    return end + 1
+            self.level += 1
+            end = self.command(j + 1, close=True)
+            self.level -= 1
+            self.found(s[j + 1:end], i)
+            return end + 1
+        if nxt == "[":
+            self.arith(j + 1, "]")
+            return j + 1
+        if nxt == "{":
+            return self.brace(j + 1, quoted) + 1
+        if nxt == "$":
+            return j + 1
+        if nxt == "'" and not quoted and not self.blind:
+            k = j + 1
+            while k < n and s[k] != "'":
+                k += 2 if s[k] == "\\" else 1
+            return k + 1
+        return i + 1
+
+    @scan_nested
+    def arith(self, i, close):
+        """Interno aritmetico da i ($(( … )), (( … )), $[ … ]): gli apici (anche $'…') nascondono la chiusura ma non
+        le sostituzioni (bash e zsh eseguono $(…) e `…` anche tra apici singoli) e # non apre un commento.
+        → indice della chiusura."""
+        s, n = self.s, self.n
+        opener = "(" if close == ")" else "["
+        depth, start = 0, i
+        while i < n:
+            c = s[i]
+            if c == "\\":
+                i += 1 if s[i + 1:i + 2] in ("$", "`") else 2
+            elif c == "'" or (c == "$" and s.startswith("'", i + 1)):
+                a = j = i + (2 if c == "$" else 1)
+                while j < n and s[j] != "'":
+                    j += 2 if c == "$" and s[j] == "\\" else 1
+                self.live(s[a:j], i)
+                i = j + 1
+            elif c == '"':
+                i = self.dquote(i + 1) + 1
+            elif c == "`":
+                i = self.backtick(i, False, True)
+            elif c == "$":
+                i = self.dollar(i, True)
+            elif c == opener:
+                depth += 1
+                i += 1
+            elif c == close:
+                if not depth:
+                    break
+                depth -= 1
+                i += 1
+            else:
+                i += 1
+        subst_spend((min(i, n) - start) // SCAN_COST + 4)
+        return min(i, n)
+
+    def brace(self, i, quoted):
+        """Dentro ${…}: $( e ` sono vivi in ogni forma (${x:-$(…)}, :=, :+, :? …) e gli apici non proteggono le
+        sostituzioni (offset ${x:…} e indici ${a[…]} sono aritmetica); nascondono però la } fuori da "…" e, per bash,
+        anche dentro (per zsh dentro "…" sono caratteri qualsiasi). $'…' è una stringa ANSI-C (per bash anche dentro
+        "…": extquote). → indice della } di chiusura."""
+        s, n = self.s, self.n
+        bash_q = not (quoted and self.zsh_brace) and not self.blind
+        while i < n:
+            c = s[i]
+            if c == "}":
+                return i
+            if c == "\\":
+                nxt = s[i + 1:i + 2]
+                if quoted and nxt == "`" and self.live_escapes:
+                    i = self.backtick(i + 1, True, True)
+                else:
+                    i += 1 if (quoted or self.blind) and nxt == "$" and self.live_escapes else 2
+            elif c == "$" and bash_q and s.startswith("'", i + 1):
+                j = i + 2
+                while j < n and s[j] != "'":
+                    j += 2 if s[j] == "\\" else 1
+                self.live(s[i + 2:j], i)
+                i = j + 1
+            elif c == "'" and bash_q:
+                j = s.find("'", i + 1)
+                if j < 0:
+                    i += 1
+                    continue
+                self.live(s[i + 1:j], i)
+                i = j + 1
+            elif c == '"':
+                i = self.dquote(i + 1) + 1
+            elif c == "`":
+                i = self.backtick(i, False, quoted)
+            elif c == "$":
+                i = self.dollar(i, quoted)
+            else:
+                i += 1
+        return n
+
+
+# Corpi già estratti in questa decisione (Codex analizza lo stesso testo in tre passaggi) e lavoro speso.
+SUBST_CACHE = {}
+
+
+def subst_scan(cmd):
+    """→ (corpi, tardi) di extract_substitutions(); tardi: i corpi che (in qualche lettura) stanno dopo la prima lista
+    di comandi del livello 0 (dopo ; ⏎ || o &): con `cd /x && …` solo gli altri girano di sicuro dopo il cd."""
+    hit = SUBST_CACHE.get(cmd)
+    if hit is not None:
+        return hit
+    text = cmd.replace("\\\n", "")                       # \⏎ sparisce anche dentro "…" ($\⏎( è $( per la shell)
+    if ZSH_EVAL_FLAG.search(cmd) or ZSH_EVAL_FLAG.search(text):
+        raise Block("${(e)…} di zsh: rivaluta il valore come codice, comando non analizzabile, bloccato per prudenza")
+    if "$(" not in text and "`" not in text:
+        return [], set()
+    texts = [text] + ([cmd] if text != cmd else [])
+    zsh = (False, True) if "${" in text and "'" in text else (False,)
+    escapes = (True, False) if re.search(r"\\[`$]", text) else (True,)
+    cases = (True, False) if CASE_WORD.search(text) else (True,)
+    readings = [(t, z, e, c, False) for t in texts for z in zsh for e in escapes for c in cases]
+    if BLIND_GATE.search(text):
+        readings += [(t, True, True, False, True) for t in texts]
+    bodies, late = [], set()
+    try:
+        for t, z, e, c, b in readings:
+            subst_spend(len(t) // SCAN_COST + 1)
+            sc = SubstScan(t, z, e, c, b)
+            sc.command(0)
+            bodies += sc.bodies
+            if sc.multi_at is not None:
+                late.update(body for body, at in zip(sc.bodies, sc.sites) if at >= sc.multi_at)
+    except ScanTooDeep:
+        raise Block("virgolette, $(…) o ${…} annidati troppo in profondità: comando non analizzabile, bloccato per "
+                    "prudenza")
+    hit = SUBST_CACHE[cmd] = (list(dict.fromkeys(bodies)), late)
+    return hit
+
+
+def extract_substitutions(cmd):
+    """D7.1: corpi delle sostituzioni di comando che la shell esegue: $(…) e `…` tra virgolette doppie (anche \\$( e
+    \\`, per prudenza), nei corpi degli here-doc con il delimitatore senza apici e dentro ${…} (${x:-$(…)}, :=, :+,
+    :?); anche quelle fuori dalle virgolette (`…` senza virgolette shlex non lo vede) e, dove la shell valuta
+    aritmetica ($((…)), ((…)), $[…], indici a[…], offset ${x:…}), anche tra apici singoli. $((…)) che non si chiude
+    con )) dà anche «(…)», analizzato come comando. Le letture dove le shell (o le opzioni) divergono si fanno tutte
+    e si prendono tutti i corpi: "${…'…'}" alla bash e alla zsh; \\$( e \\` vivi o letterali; case … esac sì o no;
+    \\⏎ tolto ovunque o lasciato (con $\\⏎( e <\\⏎< riconosciuti); la lettura cieca (BLIND_GATE). Restano fuori solo
+    apici singoli, $'…', commenti e i corpi degli here-doc con <<'EOF', <<"EOF" o <<\\EOF."""
+    return subst_scan(cmd)[0]
+
+
+def substitution_bodies(cmd, depth):
+    """extract_substitutions() con il limite di profondità: oltre, il comando si blocca (fail-closed)."""
+    bodies = extract_substitutions(cmd)
+    if bodies and depth >= NEST_MAX:
+        raise Block("sostituzioni di comando $(…)/`…` annidate troppo in profondità: comando non analizzabile, "
+                    "bloccato per prudenza")
+    return bodies
+
+
+def deeper(depth, what):
+    """Un livello in più di bash -c, eval, find -exec o lanciatore: oltre NEST_MAX si blocca (fail-closed) invece di
+    lasciare il comando senza controllo."""
+    if depth >= NEST_MAX:
+        raise Block(f"{what} annidati troppo in profondità: comando non analizzabile, bloccato per prudenza")
+
+
+# Lavoro sulle sostituzioni per decisione (caratteri letti dallo scanner, anche nelle riletture di aritmetica,
+# indici e here-doc, caratteri dei corpi per ogni stato provato, voci delle variabili copiate): oltre il tetto si
+# blocca, perché un controllo lento scade e Codex lascia passare il comando se l'hook non risponde.
+SUBST_WORK_MAX = 500000
+SUBST_WORK = [0]
+SCAN_COST = 8                                       # caratteri letti dallo scanner per un'unità di lavoro
+
+
+class BudgetBlock(Block):
+    pass
+
+
+def subst_spend(units):
+    SUBST_WORK[0] += units
+    if SUBST_WORK[0] > SUBST_WORK_MAX:
+        raise BudgetBlock("comando troppo complesso da controllare (sostituzioni $(…)/`…` con molti comandi o molto "
+                          "annidate): dividilo in più comandi")
+
+
+_DECIDING = [0]
+
+
+def one_decision(fn):
+    """Una decisione dell'hook (decide, decide_codex): tetto di lavoro e cache dei corpi ripartono da zero una volta
+    sola, anche se decide_codex chiama decide."""
+    def wrapper(*args, **kwargs):
+        if not _DECIDING[0]:
+            SUBST_WORK[0] = 0
+            SUBST_CACHE.clear()
+        _DECIDING[0] += 1
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _DECIDING[0] -= 1
+    return wrapper
+
+
 def is_op(tok):
     return bool(tok) and all(c in "();<>|&\n" for c in tok)
 
@@ -545,24 +1039,28 @@ def check_command(argv, redirs, state, depth):
                 state["env"][k] = v
         return
 
-    # comandi annidati: bash -c "…" (anche con le opzioni unite: -lc, -ec, -xc), eval "…"
-    if depth < 4 and ((exe in SHELLS and shell_has_c(args)) or exe == "eval"):
+    # comandi annidati: bash -c "…" (anche con le opzioni unite: -lc, -ec, -xc), eval "…"; oltre NEST_MAX livelli
+    # (anche sommati alle sostituzioni $(…)) si blocca invece di saltarli
+    if (exe in SHELLS and shell_has_c(args)) or exe == "eval":
         script = " ".join(args) if exe == "eval" else shell_c_script(args)
         if script:
+            deeper(depth, "bash -c / eval")
             analyze(script, dict(state), depth + 1)
 
     # N. lanciatori: bash|sh|zsh <script> … e _run <comando> … valgono come il comando che lanciano; anche i comandi
     # di find -exec
-    if depth < 4:
-        if exe in SHELLS and not shell_has_c(args):
-            launched = shell_script_argv(args)
-            if launched:
-                check_command(launched, [], state, depth + 1)
-        if exe == "_run" and args and (args[0].startswith("yt-") or args[0] == "thumbvision"):
-            check_command(args, [], state, depth + 1)
-        if exe == "find":
-            for sub in find_exec_argvs(args):
-                check_command(sub, [], state, depth + 1)
+    if exe in SHELLS and not shell_has_c(args):
+        launched = shell_script_argv(args)
+        if launched:
+            deeper(depth, "lanciatori (bash <script>)")
+            check_command(launched, [], state, depth + 1)
+    if exe == "_run" and args and (args[0].startswith("yt-") or args[0] == "thumbvision"):
+        deeper(depth, "lanciatori (_run)")
+        check_command(args, [], state, depth + 1)
+    if exe == "find":
+        for sub in find_exec_argvs(args):
+            deeper(depth, "find -exec")
+            check_command(sub, [], state, depth + 1)
 
     # 1. hyperframes
     for i, t in enumerate(a):
@@ -694,14 +1192,149 @@ RAW_FETCH_EXEC = re.compile(
     r"|\b(?:ba|z|da|k)?sh\s+-c\s+[\"']?\$\(\s*(?:curl|wget)\b", re.I)
 
 
+def snapshot(state):
+    """(chiave, stato) con una copia vera di env (dict(state) la condividerebbe): le assegnazioni dentro un corpo
+    $(…) restano nel corpo, come nella sotto-shell."""
+    subst_spend(1 + len(state["env"]) // 8)             # copiare una voce costa meno che analizzare un carattere
+    env = dict(state["env"])
+    return (state["cwd"], frozenset(env.items())), {"cwd": state["cwd"], "env": env}
+
+
+VAR_REF = re.compile(r"\$\{?(\w+)")                 # come expand_vars(): $NOME e ${NOME…}
+# Il comando comincia con `cd <parola semplice> &&` (niente sostituzioni né variabili, salvo $HOME, nella parola):
+# le sostituzioni della prima lista && … girano dopo il cd riuscito, quindi per i loro corpi lo stato di partenza non
+# vale (vedi analyze). Non con ~+ o ~- (la cartella di partenza), né se un altro comando può cambiare cartella o
+# rivalutare codice nella shell (CWD_MOVERS, un nome non semplice come $c o {cd,-}) o il testo nomina OLDPWD
+LEAD_CD_RE = re.compile(r"""\s*(?:cd|pushd)[ \t]+((?:[^\s;&|()<>`'"\\$]|\$HOME\b|\$\{HOME\}"""
+                        r"""|"(?:[^"`\\$]|\$HOME\b|\$\{HOME\})*"|'[^']*')+)[ \t]*&&""")
+CWD_MOVERS = {"cd", "chdir", "pushd", "popd", "eval", "source", ".", "builtin", "command", "exec", "trap", "alias",
+              "function", "enable", "emulate", "setopt", "shopt", "set"}
+PLAIN_NAME = re.compile(r"[\w./+@%:,=-]+")
+
+
+def body_key(refs, snap):
+    """Cartella e variabili dello stato che contano per un corpo: quelle che il corpo nomina (refs) e, a catena,
+    quelle nominate nei loro valori (V="$W/…")."""
+    env, names, todo = snap["env"], set(), [r for r in refs if r in snap["env"]]
+    while todo:
+        k = todo.pop()
+        if k not in names:
+            names.add(k)
+            todo += [r for r in VAR_REF.findall(env[k]) if r in env and r not in names]
+    return snap["cwd"], frozenset((k, env[k]) for k in names)
+
+
+# Testo non tokenizzabile: cd e assegnazioni trovati sul testo grezzo, per dare comunque ai corpi le cartelle e le
+# variabili in cui possono girare (al meglio: in più, mai in meno dello stato di partenza)
+CD_RAW = re.compile(r"(?:^|[;&|({\n])\s*(?:cd|pushd)\s+(\"[^\"]*\"|'[^']*'|[^\s;&|()<>]+)")
+ASSIGN_RAW = re.compile(r"(?:^|[\s;&|({])(?:export\s+)?([A-Za-z_]\w*)=(\"[^\"]*\"|'[^']*'|[^\s;&|()<>]*)")
+
+
+def raw_states(cmd, state, snaps):
+    """Stati in più per i corpi quando il testo non si tokenizza: ogni cd e assegnazione del testo grezzo, in ordine."""
+    cwd, env = state["cwd"], dict(state["env"])
+    for m in sorted(list(CD_RAW.finditer(cmd)) + list(ASSIGN_RAW.finditer(cmd)), key=lambda m: m.start(1)):
+        v = m.group(m.lastindex)
+        v = v[1:-1] if v[:1] in "'\"" and v[-1:] == v[:1] and len(v) > 1 else v
+        if m.re is CD_RAW:
+            cwd = expand(v, cwd, env)
+        else:
+            env[m.group(1)] = v
+        key, snap = snapshot({"cwd": cwd, "env": env})
+        snaps.setdefault(key, snap)
+
+
+BODY_WRITE_RAW = re.compile(r">|\b(rm|mv|cp|tee|touch|mkdir|rsync|ln|unlink|rmdir|trash|truncate|dd|install|ditto)\b")
+
+
+def body_fallback(body, state):
+    """Corpo $(…)/`…` che non si sa analizzare (shlex non lo tokenizza: $'…', un commento con un apostrofo…): i
+    controlli prudenti sul suo testo e sulla sua cartella, invece che su tutto il comando (che altrimenti finirebbe
+    nel controllo prudente per un corpo innocuo). Contano la cartella e le variabili dello stato: `cd <vault> && echo
+    "$(… > x.md)"` e `V=<vault>; echo "$(… > "$V/x.md")"` restano bloccati anche se il vault non è scritto nel corpo."""
+    body = expand_vars(body, state["env"])
+    raw_fallback(body)
+    low = nfc(body)
+    if not BODY_WRITE_RAW.search(low):
+        return
+    for p in variants(state["cwd"]):
+        if VAULT and inside(p, VAULT) and ("/.obsidian" in p[len(VAULT):] + "/"
+                                           or not any(inside(p, a) for a in VAULT_OK)):
+            raise Block("scrittura nel vault Obsidian fuori dalle cartelle deliverable dei profili (controllo "
+                        f"prudente: sostituzione $(…) non analizzabile nella cartella {state['cwd']})")
+        if re.search(r"\b(rm|mv|unlink|trash)\b", low) and (
+                (inside(p, WORK) and (re.search(r"/src(/|$)", p) or re.search(r"(?:^|[\s'\"=])(?:\./)?src(/|\b)", low)))
+                or (inside(p, DOWNLOADS) and re.search(r"\.(mp4|mov)\b|[*?]", low))):
+            raise Block("rm/mv su originali (src/ o ~/Downloads) (controllo prudente: sostituzione $(…) non "
+                        f"analizzabile nella cartella {state['cwd']})")
+
+
+def analyze_bodies(bodies, snaps, depth, after=None, late=()):
+    """D7.1: ogni corpo $(…)/`…` è un comando, con la cartella e le variabili di ogni punto del comando (non si sa
+    in quale gira: si provano tutti, una volta per ogni combinazione che cambia qualcosa per quel corpo); after: gli
+    stati dopo un `cd /x &&` iniziale, per i corpi che non stanno in late. Un corpo non analizzabile passa ai
+    controlli prudenti sul suo testo (body_fallback) e non ferma gli altri."""
+    for body in bodies:
+        refs, done = set(VAR_REF.findall(body)), set()
+        for snap in (snaps if after is None or body in late else after).values():
+            key = body_key(refs, snap)
+            subst_spend(1 + len(refs) + sum(len(v) for _, v in key[1]))
+            if key in done:
+                continue
+            done.add(key)
+            subst_spend(len(body) + len(snap["env"]) + 50)
+            try:
+                analyze(body, {"cwd": snap["cwd"], "env": dict(snap["env"])}, depth + 1)
+            except Block:
+                raise
+            except Exception:
+                body_fallback(body, snap)
+
+
 def analyze(cmd, state, depth=0):
     if RAW_FETCH_EXEC.search(cmd):
         raise Block("script scaricato con curl/wget ed eseguito da una shell: vietato (design §10)")
-    tokens = tokenize(cmd)
+    bodies = substitution_bodies(cmd, depth)
+    snaps = dict([snapshot(state)]) if bodies else {}
+    posts, moved = {}, False          # stati dopo ogni comando; un comando dopo il primo può cambiare cartella
+    # Con delle sostituzioni, un testo o un comando annidato non analizzabile non ferma l'analisi: gli altri comandi
+    # danno gli stati per i corpi, i corpi si controllano, poi l'errore torna a decide() (controllo prudente).
+    err = None
+    try:
+        tokens = tokenize(cmd)
+    except ValueError as exc:
+        if not bodies:
+            raise
+        tokens, err = [], exc
+        raw_states(cmd, state, snaps)
     for pipe in parse(tokens):
         check_pipeline(pipe)
         for c in pipe:
-            check_command(c["argv"], c["redir_out"], state, depth)
+            if bodies and posts:
+                a, _ = core(c["argv"], {})
+                moved = moved or bool(a) and (os.path.basename(a[0]) in CWD_MOVERS
+                                              or not (PLAIN_NAME.fullmatch(a[0]) or a[0] in ("[", "[[")))
+            try:
+                check_command(c["argv"], c["redir_out"], state, depth)
+            except Block:
+                raise
+            except Exception as exc:
+                if not bodies:
+                    raise
+                err = err or exc
+            if bodies:
+                key, snap = snapshot(state)
+                snaps.setdefault(key, snap)
+                posts.setdefault(key, snap)
+    # `cd /x && …`: le sostituzioni della prima lista (prima di ; ⏎ || o & al livello 0) girano dopo il cd riuscito,
+    # quindi non con la cartella di partenza (in Codex la sentinella di C4); le altre con tutti gli stati
+    after, lead = None, LEAD_CD_RE.match(cmd)
+    if bodies and tokens and posts and lead and lead.group(1)[:2] not in ("~+", "~-") and not moved \
+            and "OLDPWD" not in cmd:
+        after = posts
+    analyze_bodies(bodies, snaps, depth, after, subst_scan(cmd)[1])
+    if err:
+        raise err
 
 
 def raw_vault_ok(low):
@@ -748,6 +1381,7 @@ def raw_fallback(cmd):
         raise Block("rm/mv su originali (src/ o ~/Downloads): vietato (controllo prudente)")
 
 
+@one_decision
 def decide(payload):
     tool = payload.get("tool_name") or ""
     ti = payload.get("tool_input") or {}
@@ -1029,7 +1663,10 @@ def runs_input(a, raw):
 
 
 def codex_walk(cmd, state, depth=0):
-    """C2 e C3 su ogni comando (anche dentro bash -c / eval / find -exec)."""
+    """C2 e C3 su ogni comando (anche dentro bash -c / eval / find -exec e nelle sostituzioni $(…)/`…`, D7.1)."""
+    # D7.1: i corpi $(…)/`…` sono comandi. C2 e C3 non dipendono da cartella e variabili, quindi si controllano
+    # prima: un testo o un comando annidato non analizzabile qui sotto non li salta
+    codex_walk_bodies(substitution_bodies(cmd, depth), state, depth)
     tokens = tokenize(cmd)
     pipes = parse(tokens)
     any_redir_in = any(c.get("redir_in") for p in pipes for c in p)
@@ -1076,13 +1713,28 @@ def codex_walk(cmd, state, depth=0):
             if exe == "eval" and saw_read and not any_redir_in and any("$" in t for t in args):
                 raise Block("eval di righe lette con read dal terminale: in Codex l'input scritto dopo non passa "
                             "dall'hook (regola C2)")
-            if depth < 4 and ((exe in SHELLS and shell_has_c(args)) or exe == "eval"):
+            if (exe in SHELLS and shell_has_c(args)) or exe == "eval":
                 script = " ".join(args) if exe == "eval" else shell_c_script(args)
                 if script:
+                    deeper(depth, "bash -c / eval")
                     codex_walk(script, state, depth + 1)
-            if depth < 4 and exe == "find":
+            if exe == "find":
                 for sub in find_exec_argvs(args):
+                    deeper(depth, "find -exec")
                     codex_walk(shlex.join(sub), state, depth + 1)
+
+
+def codex_walk_bodies(bodies, state, depth):
+    """codex_walk() su ogni corpo; un corpo non analizzabile passa ai controlli prudenti sul suo testo (come
+    body_fallback) e non ferma gli altri."""
+    for body in bodies:
+        subst_spend(len(body) + 50)
+        try:
+            codex_walk(body, state, depth + 1)
+        except Block:
+            raise
+        except Exception:
+            codex_raw_c2c3(body)
 
 
 def codex_raw_c2c3(text):
@@ -1124,10 +1776,13 @@ def codex_c4(text, cwd):
     TARGETS = []
     try:
         analyze(text, {"cwd": SENTINEL_CWD, "env": {}})
+    except BudgetBlock:  # il tetto di lavoro vale per tutta la decisione: può scattare solo qui
+        raise
     except Exception:  # già deciso dal passaggio normale (o testo non analizzabile: c'è il controllo prudente)
         pass
-    found = [(pth, raw, what) for pth, raw, what in TARGETS if pth == SENTINEL or pth.startswith(SENTINEL + "/")]
-    TARGETS = None
+    finally:
+        found = [(pth, raw, what) for pth, raw, what in TARGETS if pth == SENTINEL or pth.startswith(SENTINEL + "/")]
+        TARGETS = None
     for pth, raw, what in found:
         c4_check(pth, raw, what)
 
@@ -1154,6 +1809,7 @@ def codex_extra(text, cwd):
         codex_raw_c2c3(text)
 
 
+@one_decision
 def decide_codex(p):
     tool = p.get("tool_name") or ""
     ti = p.get("tool_input") or {}
@@ -1242,6 +1898,12 @@ TEST_PROFILE = (
 )
 W = "~/youtube-studio/work/esempio/2026-10-13-ospite-paolo"
 
+
+def _nested(n):
+    """echo "$(echo "$(… $(date) …)")": n sostituzioni una dentro l'altra."""
+    return 'echo "' + '$(echo "' * (n - 1) + "$(date)" + '")' * (n - 1) + '"'
+
+
 SELFTEST = [
     # (atteso, comando)  — True = bloccato
     (False, "ls -la ~/youtube-studio/work"),
@@ -1326,6 +1988,109 @@ SELFTEST = [
     (False, "bash -lc 'yt-doctor --json'"),
     (False, "find ~/youtube-studio/work/_test -name '*.wav' -exec rm {} \\;"),
     (False, "for f in a b; do echo \"$f\"; done"),
+    # D7.1: sostituzioni $(…) e `…` tra virgolette, negli here-doc senza apici e in ${…} (G0, F49)
+    (True, f"echo \"$(rm -f {W}/src/registrazione.mp4)\""),
+    (True, "echo \"`git push`\""),
+    (True, "x=\"$(git push)\""),
+    (True, "echo \"$(git push)\""),
+    (True, ": \"${x:-$(git push)}\""),
+    (True, ": \"${x:=$(git push)}\""),
+    (True, ": \"${x:+$(git push)}\""),
+    (True, ": \"${x:?$(git push)}\""),
+    (True, "cat <<EOF\n$(git push)\nEOF"),
+    (True, "cat <<-EOF\n\t`git push`\n\tEOF"),
+    (True, "echo \"\\$(git push)\""),                                   # \$( e \` contano come vivi (prudenza)
+    (True, "echo \"\\`git push\\`\""),
+    (True, "echo `git push`"),                                           # `…` senza virgolette: shlex non lo vede
+    (True, "x=`git push`"),
+    (True, "echo \"$(echo \"$(git push)\")\""),                          # annidate
+    (True, "echo \"$(( $(git push) + 1 ))\""),
+    (True, "echo \"$(case a in a) git push;; esac)\""),
+    (True, "bash -c 'echo \"$(git push)\"'"),
+    (True, f"cd {W} && echo \"$(rm src/registrazione.mp4)\""),           # cartella del punto della sostituzione
+    (True, f"V={W}/src; echo \"$(rm -f $V/registrazione.mp4)\""),
+    (True, ": \"$(HOME=/tmp)\"; echo \"$(rm -f \"$HOME/youtube-studio/work/esempio/ep/src/a.mp4\")\""),
+    (True, f"echo \"$(cd {W} && rm src/registrazione.mp4)\" '"),        # non tokenizzabile: i corpi si controllano
+    (True, f"cd {W} && echo \"$(echo $'it\\'s')\" \"$(rm src/registrazione.mp4)\""),   # un corpo non tokenizzabile
+    (True, f"bash -c \"echo 'x\"; cd {W} && echo \"$(rm src/registrazione.mp4)\""),    # un comando non analizzabile
+    (True, _nested(NEST_MAX + 1)),                                       # oltre NEST_MAX livelli: fail-closed
+    (False, _nested(NEST_MAX)),
+    (True, " ".join(["eval"] * (NEST_MAX + 1)) + " git push"),
+    (True, "eval eval eval eval eval git push"),                         # 5 livelli di eval: analizzati fino in fondo
+    (True, "echo \"" + "$(" * 200),                                      # scanner oltre SCAN_NEST_MAX: fail-closed
+    (True, "; ".join(f"cd /d{i}" for i in range(40)) + "; echo \"$(: " + "x" * 13000 + ")\""),   # oltre il tetto
+    (False, "echo \"costo: 5 euro\""),
+    (False, "echo \"costo: \\$5\""),
+    (False, "echo \"$HOME\""),
+    (False, "cat <<'EOF'\n$(git push)\nEOF"),
+    (False, "cat <<\"EOF\"\n$(git push) `git push`\nEOF"),
+    (False, "echo \"$(date +%F)\""),
+    (False, "x=\"$(yt-config --get ffmpeg)\""),
+    (False, "yt-jq -r '.cmd // \"$(git push)\" // \"`git push`\"' transcript.words.json"),   # tra apici: letterale
+    (False, "echo \"$((2 * 3))\""),
+    (False, f"cat > {W}/edit/note.md <<EOF\nl'ospite: $(date +%F)\nEOF"),
+    (False, "# la PR: `git push` solo dalla sessione principale\nyt-doctor --json  # niente `git push` qui"),
+    (True, "echo \\;#\"$(git push)\""),                                  # # dopo \; non apre un commento
+    (True, "x=\"\\`\" `git push`"),                                      # \` letterale prima di una `…` vera
+    (True, "cat <<EOF\n\\` echo `git push`\nEOF"),
+    (True, "# nota $(\\\n`git push`"),                                   # \⏎ non continua un commento
+    # aritmetica: tra apici singoli $(…) e `…` girano lo stesso, e # non è un commento
+    (True, "echo $(( '$(git push)' ))"),
+    (True, "echo \"$(( '$(git push)' ))\""),
+    (True, "echo $[ '$(git push)' ]"),
+    (True, "(( '$(git push)' ))"),
+    (True, "echo $(( '`git push`' ))"),
+    (True, "for (( i='$(git push)'; i<0; i++ )); do :; done"),
+    (True, f"cd {W} && echo $(( '$(rm src/registrazione.mp4)' ))"),
+    (True, "echo $(( $'$(git push)' ))"),
+    (True, "(( 1 # \"$(git push)\" ))"),
+    (True, "echo $(( 1 # \"$(git push)\" ))"),
+    # indici di array (let, read, declare, printf -v, [[ -eq ]], $((var)), a[…]=) e ${…} (offset, indici, zsh (e))
+    (True, "let 'a[$(git push)]=1'"),
+    (True, "read 'a[$(git push)]' <<< x"),
+    (True, "declare 'a[$(git push)]=1'"),
+    (True, "printf -v 'a[$(git push)]' %s x"),
+    (True, "x='a[$(git push)]'; echo $((x))"),
+    (True, "[[ 'a[$(git push)]' -eq 0 ]]"),
+    (True, "a['$(git push)']=1"),
+    (True, "let $'a[$(git push)]=1'"),
+    (True, "x=abc; echo ${x:'$(git push)'}"),
+    (True, "x=abc; echo ${x: '$(git push)'}"),
+    (True, "a=(1); echo ${a['$(git push)']}"),
+    (True, "echo ${(e):-'$(git push)'}"),
+    (True, "x='$(git push)'; echo ${(e)x}"),
+    # letture che divergono: case … esac, \" nei `…` tra "…", $'…' in "${…}" (bash), $$, \⏎ in un commento
+    (True, "echo \"$(echo case ) '$(git push)' in esac )\""),
+    (True, f"cd {W} && echo \"$(echo case a)\" \"'\"; for x in a; do :; done; echo \"$(rm -f src/registrazione.mp4)'\""),
+    (True, "echo \"`echo \\\"'\\\" $(git push) \\\"'\\\"`\""),
+    (True, f"cd {W} && echo \"${{x:-$'\\'\\'''\"'}}\" A }} B \" '$(rm src/registrazione.mp4)' \""),
+    (True, "echo $$'\\'' ' \"$(git push)\" ' '"),
+    (True, "# c \\\necho \"$\\\n(git push)\""),
+    # here-doc riconosciuti solo fuori da apici e commenti (non <<<), con il corpo dentro il suo $(…)
+    (True, "cat <<<'EOF'\necho \"$(git push)\"\nEOF"),
+    (True, ": # <<'EOF'\necho \"$(git push)\"\nEOF"),
+    (True, "echo \"<<'EOF'\"\necho \"$(git push)\"\nEOF"),
+    (True, f"X=\"$(cd {W} && cat <<EOF\n$(rm -f src/registrazione.mp4)\nEOF\n)\""),
+    # cd iniziale: i corpi della prima lista && girano dopo il cd; dopo ; || o un cd - con tutti gli stati
+    (True, f"cd \"$HOME/{TEST_VAULT_REL}/Archivio\" && echo \"$(printf $'l\\'x' > x.md)\""),   # corpo non tokenizzabile
+    (True, f"V=\"$HOME/{TEST_VAULT_REL}/Archivio\"; echo \"$(printf $'l\\'x' > \"$V/x.md\")\""),
+    (False, f"V=\"$HOME/{TEST_VAULT_REL}/{TEST_DELIV_REL}\"; echo \"$(printf $'l\\'x' > \"$V/x.md\")\""),
+    (True, f"cd {W}; echo \"$(rm src/registrazione.mp4)\""),
+    (True, f"cd /tmp && cd ~ && echo \"$(rm {W[2:]}/src/registrazione.mp4)\""),   # di nuovo nella cartella di partenza
+    (True, "x='$(git push)'; echo $\\\n{(e)x}"),
+    (False, f"cd {W}/src && echo \"$((a > b))\""),                       # $((…)) chiuso da )): solo aritmetica
+    (False, "echo \"$(( 1 << 2 ))\""),
+    (False, "echo \"$$(git push)\""),                                    # $$ e poi (…): niente sostituzione
+    (False, "cat <<\\EOF\nper la PR: lancia tu `git push`\nEOF"),
+    (False, "cat <<'END-NOTE'\nnota: `git push` dalla sessione principale\nEND-NOTE"),
+    (False, "cat <<E\"O\"F\n$(git push)\nEOF"),
+    (False, "echo 'usa <<EOF per le note'\necho '$(git push)'"),
+    (False, "echo x <<<word\necho '$(git push)'"),
+    (False, "n=\"$(echo case study)\"; for f in a b; do echo \"$f\"; done"),
+    (False, "echo \"$(basename \"$(dirname \"$(dirname \"$(dirname \"/a/b/c/d/e\")\")\")\")\""),
+    (False, "bash -lc 'find /tmp/x -name y -exec sh -c \"echo \\\"\\$(basename \\\"\\$(dirname \\\"\\$1\\\")\\\")\\\"\" _ {} \\;'"),
+    (False, f"MSG=\"$(printf $'l\\'ospite\\n')\"; mv {W}/edit/a.json {W}/edit/b.json; ffprobe {W}/src/master.mp4"),
+    (False, f"cd {W} && LAST=\"$(ls -t deliver/*.mp4 | head -1  # l'ultimo master\n)\" && mv \"$LAST\" deliver/old/"),
 ]
 
 
@@ -1380,6 +2145,23 @@ SELFTEST_E2E = [
          "cwd": HOME, "agent_type": "youtube:producer"}),
     (2, '{"agent_type": "youtube:producer", "tool_name": "Bash", '),      # JSON rotto dell'agente: blocca
     (0, '{"tool_name": "Bash", '),                                       # JSON rotto di altri: passa
+    # D7.1: sostituzioni tra virgolette, negli here-doc senza apici e in ${…}
+    (2, {"tool_name": "Bash", "tool_input": {"command": 'echo "$(git push)"'}, "cwd": HOME,
+         "agent_type": "youtube:producer"}),
+    (2, {"tool_name": "Bash", "tool_input": {"command": "cat <<EOF\n$(git push)\nEOF"}, "cwd": HOME,
+         "agent_type": "youtube:producer"}),
+    (2, {"tool_name": "Bash", "tool_input": {"command": ': "${x:-$(git push)}"'}, "cwd": HOME,
+         "agent_type": "youtube:producer"}),
+    (0, {"tool_name": "Bash", "tool_input": {"command": "cat <<'EOF'\n$(git push)\nEOF"}, "cwd": HOME,
+         "agent_type": "youtube:producer"}),
+    (0, {"tool_name": "Bash", "tool_input": {"command": 'x="$(yt-config --get ffmpeg)"'}, "cwd": HOME,
+         "agent_type": "youtube:producer"}),
+    (2, {"tool_name": "Bash", "tool_input": {"command": "echo $(( '$(git push)' ))"}, "cwd": HOME,
+         "agent_type": "youtube:producer"}),
+    (2, {"tool_name": "Bash", "tool_input": {"command": "let 'a[$(git push)]=1'"}, "cwd": HOME,
+         "agent_type": "youtube:producer"}),
+    (0, {"tool_name": "Bash", "tool_input": {"command": "cat <<\\EOF\n`git push` dalla sessione principale\nEOF"},
+         "cwd": HOME, "agent_type": "youtube:producer"}),
 ]
 
 # Codex (guard.sh --codex): regole sul thread acceso (decide_codex), vault e studio di prova come sopra.
@@ -1441,6 +2223,32 @@ SELFTEST_CODEX = [
     (True, "mcp__node_repl__js", "", HOME),                                             # C5
     (True, "mcp__computer-use__click", "", HOME),
     (True, "mcp__elevenlabs__text_to_speech", "", HOME),
+    (True, "Bash", "echo \"$(codex exec x)\"", HOME),                                   # C3 nelle sostituzioni (D7.1)
+    (True, "Bash", "x=\"`claude -p hi`\"", HOME),
+    (True, "Bash", ": \"${x:-$(gemini -p x)}\"", HOME),
+    (True, "Bash", "echo \"$(bash)\"", HOME),                                           # C2 nelle sostituzioni
+    (True, "Bash", "cat <<EOF\n$(python3)\nEOF", HOME),
+    (True, "Bash", "echo \"$(echo $'it\\'s')\" \"$(python3)\"", HOME),                 # dopo un corpo non tokenizzabile
+    (True, "Bash", "echo \"$(rm src/a.mov)\"", HOME),                                   # C4 nelle sostituzioni
+    (False, "Bash", "cat <<'EOF'\n$(codex exec x)\nEOF", HOME),
+    (False, "Bash", "# render: `yt-edl-render <wd> --deliver`, poi `python3`\nyt-doctor --json", HOME),   # commento
+    (False, "Bash", "x=\"$(yt-config --get ffmpeg)\"", HOME),
+    (True, "Bash", "echo $(( '$(codex exec x)' ))", HOME),                            # aritmetica, indici, case
+    (True, "Bash", "let 'a[$(claude -p x)]=1'", HOME),
+    (True, "Bash", "echo \"$(echo case ) '$(python3)' in esac )\"", HOME),
+    (False, "Bash", f"cd {WA} && N=\"$(ffprobe -v error src/master.mp4 2> logs/ffprobe.err)\"; echo \"$N\"", HOME),   # C4
+    (False, "Bash", f"cd {WA} && R=\"$(rm -f edit/.render/*.mov && echo pulito)\"", HOME),
+    (True, "Bash", f"cd {WA} || R=\"$(rm -f edit/.render/*.mov)\"", HOME),          # cd fallito: cartella ignota
+    (True, "Bash", f"cd {WA}; R=\"$(rm -f edit/.render/*.mov)\"", HOME),
+    (True, "Bash", "cd /tmp && cd - && echo \"$(rm src/a.mov)\"", HOME),             # cd -: la cartella di prima
+    (True, "Bash", "cd ~+ && echo \"$(rm src/a.mov)\"", HOME),                         # ~+ e $PWD: quella di partenza
+    (True, "Bash", "cd \"$PWD\" && echo \"$(rm src/a.mov)\"", HOME),
+    (True, "Bash", "cd /tmp && cd \"-\" && echo \"$(rm src/a.mov)\"", HOME),       # comandi che cambiano cartella
+    (True, "Bash", "cd /tmp && {cd,-} && echo \"$(rm src/a.mov)\"", HOME),
+    (True, "Bash", "cd /tmp && c=cd && $c - && echo \"$(rm src/a.mov)\"", HOME),
+    (True, "Bash", "cd /tmp && f() { cd -; } && f && echo \"$(rm src/a.mov)\"", HOME),
+    (False, "Bash", f"cd {WA} && [[ -d edit ]] && R=\"$(rm -f edit/.render/*.mov)\"", HOME),
+    (False, "Bash", "cat > /tmp/x.md <<'EOF'\nclaude e codex li lancia l'operatore\nEOF\nT=\"$(date +%T # l'ora\n)\"", HOME),
 ]
 # Fino in fondo attraverso guard.sh --codex (stdin → exit code, marcatori in una cartella temporanea):
 # (atteso exit, evento, sessione, payload senza session_id, marcatore atteso dopo la chiamata)

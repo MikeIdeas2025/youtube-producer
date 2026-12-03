@@ -1,6 +1,6 @@
 {
   "name": "youtube",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "YouTube Producer: strategia e audit di canale, ricerca, storia e hook, montaggio long-form con FCPXML, sottotitoli, capitoli, Shorts, thumbnail con QA e review dei numeri. Toolkit locale su Mac Apple Silicon (setup con $youtube:setup); non pubblica mai nulla.",
   "author": {
     "name": "MikeIdeas2025"
