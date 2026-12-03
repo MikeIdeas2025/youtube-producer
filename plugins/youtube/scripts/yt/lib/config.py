@@ -385,8 +385,8 @@ def load_config(path: Path | None = None) -> dict:
     if not p.is_file():
         return {}
     try:
-        text = p.read_text()
-    except OSError as exc:
+        text = p.read_text(encoding="utf-8")       # YAML è UTF-8 (su Windows la code page di sistema darebbe mojibake)
+    except (OSError, UnicodeDecodeError) as exc:
         raise ConfigError(f"{p}: illeggibile ({exc})") from exc
     try:
         import yaml  # type: ignore

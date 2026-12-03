@@ -19,22 +19,52 @@ Uso:
 rea-video (github.com/JuneYaooo/rea-video, Apache-2.0, wheel non modificato in vendor/rea-video/) dice com'è fatto un
 video: inquadrature, tagli e transizioni, ripresa vera / generata / renderizzata, testi a schermo, ritmo, voce e
 musica separate. Gira nella sua venv (<data>/venv-rea) attraverso lib/rea_runner.py: Python -I -S, ambiente vuoto
-ricostruito qui, hook di audit che nega rete e processi diversi da ffmpeg e ffprobe del toolkit (percorsi esatti) e da
-sysctl e dot_clean di sistema, site-packages aggiunto dopo l'hook senza file .pth, VLM e Gemini spenti, telemetria di
-onnxruntime spenta (ORT_DISABLE_TELEMETRY=1), CSP rigida in report.html già quando rea lo scrive. Modelli già
+ricostruito qui (HOME e TMPDIR = cartella temporanea del lancio, mai una home vera), hook di audit che nega rete e
+processi diversi da ffmpeg e ffprobe del toolkit (percorsi esatti) e da sysctl e dot_clean di sistema, site-packages
+aggiunto dopo l'hook senza file .pth, bytecode solo dai sorgenti (-X pycache_prefix: i __pycache__ della venv non si
+leggono), VLM e Gemini spenti, telemetria di
+onnxruntime spenta (ORT_DISABLE_TELEMETRY=1), CSP rigida in report.html già quando rea lo scrive. Prima di ogni
+lancio i file di rea_video nella venv devono essere quelli del wheel incluso (sha256 file per file). Modelli già
 scaricati da yt-install in <data>/models/rea; stato di rea (sources.json) in <data>/rea-home: a ogni lancio il wrapper
-toglie le voci dei video che non esistono più.
+toglie le voci dei video che non esistono più. ffprobe e ffmpeg del wrapper (durata, taglio) partono con un ambiente
+che ha solo PATH: niente FFREPORT o altre variabili del chiamante.
+
+Contenimento (macOS): prima di leggere il video o di scrivere qualcosa yt-reverse si chiude in una sandbox del sistema
+(sandbox_init, la stessa di sandbox-exec) che vale per lui e per ogni processo che lancia (ffprobe, ffmpeg, rea e i suoi
+ffmpeg): niente scritture nei vault configurati e in Library/Mobile Documents e Library/CloudStorage delle due home
+(percorsi come li vede il kernel: link, firmlink, maiuscole e forma Unicode non cambiano nulla), niente rete IP né
+risoluzione dei nomi; nei sottocomandi che scrivono file-write-data negato ovunque tranne /dev e rea-home: si creano
+solo file nuovi. Così un symlink messo in -o mentre rea lavora non porta le scritture nel vault, un hard link (un
+secondo nome di una nota del vault in -o, anche dietro una cartella di -o diventata un symlink, che i controlli sui
+percorsi non distinguono) non si tronca né si riscrive, e un ffprobe o ffmpeg diverso o codice di rea alterato non arrivano al vault né alla rete. In più, con o
+senza sandbox, rea scrive sempre file nuovi (rea_runner.guard_writes: open, io.open e os.open con troncamento tolgono
+il nome e creano con O_EXCL; il suo ffmpeg parte con -n dopo che il nome d'uscita è stato tolto, sequenze di immagini
+e -update tornano da una pipe) e i file temporanei del wrapper hanno nomi casuali. Se yt-reverse gira già in
+un'altra sandbox (Codex, sandbox di Claude Code) macOS non ne accetta una seconda: lo dice su stderr e valgono quella
+esterna, la regola di scrittura del runner e i controlli prima e dopo il lancio (a fine lancio la cartella e la
+cartella temporanea del lancio si ricontrollano: un link comparso intanto dà exit 2). Lì resta solo lo spazio di
+pochi microsecondi tra il controllo di ffmpeg -n e la sua apertura del file: un hard link messo proprio allora verrebbe
+riscritto e il controllo dopo il lancio lo segnala senza poterlo annullare. Su Windows non c'è sandbox (PR 2).
 
 Regole (non disattivabili):
 - VIDEO è un file multimediale locale che esiste: niente URL, protocolli di ffmpeg («concat:», «pipe:»…), «-» né
   playlist o elenchi (.m3u8, .ffconcat, .sdp: ffprobe li legge con il solo protocollo file), e non sta dentro -o.
 - -o e ogni CARTELLA stanno dentro <studio_dir> (mai in src/ di una cartella di lavoro, nel vault o in cartelle
-  sincronizzate: ~/Library/Mobile Documents, ~/Library/CloudStorage) e non contengono symlink né file con più nomi
+  sincronizzate) e non contengono symlink né file con più nomi
   (hard link): rea scrive nomi fissi (report.html, stems/, shots/…) e un link li porterebbe fuori. CARTELLA è un
   pacchetto di decompose (contiene breakdown.json); il suo video sorgente è un file multimediale locale con lo stesso
   sha256 della testa che breakdown.json ricorda (lo cercano tiles, moments e frames; review e apply-review se c'è).
   tiles accetta solo CARTELLA e il suo -o (relativo a CARTELLA, come nello zoom_cmd di review e moments:
   `cd CARTELLA && yt-reverse tiles . …`) resta dentro CARTELLA.
+- Vault e cartelle sincronizzate, qualunque sia l'ambiente (HOME, USERPROFILE, YT_*, XDG_*), la cartella corrente, i
+  link o la forma Unicode: yt-reverse non scrive (-o, CARTELLA, <studio_dir>/tmp, rea-home, modelli, taglio) in un
+  percorso che passa da Library/Mobile Documents o Library/CloudStorage, né sotto una cartella con .obsidian/, né in un
+  vault configurato. I vault sono quelli di YT_VAULT, del config.yaml di YT_CONFIG e del config.yaml predefinito sotto
+  la home di HOME e sotto quella dell'account (database degli utenti; su Windows la cartella del profilo): spostare
+  HOME non li toglie. Confronto in NFC senza maiuscole e per identità sul disco (firmlink, alias). Un vault_path (o
+  YT_VAULT, YT_CONFIG) può usare solo ~ e $HOME (su Windows anche %USERPROFILE%): valgono le due home. Con altre
+  variabili ($XDG_…, %OneDrive%…) yt-reverse si ferma, perché chi sposta la variabile sposterebbe il vault; scrivilo
+  per intero.
 - Una -o vale per un solo video e un solo tratto: survey, decompose e stems scrivono CARTELLA/_yt-reverse.json (nome,
   dimensione e sha256 della testa del file, tratto) e rifiutano una CARTELLA già usata per un altro video o un altro
   tratto («usa una cartella nuova o cancellala»): rea riuserebbe in silenzio survey e risposte vecchie.
@@ -80,13 +110,16 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import unicodedata
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import config as _config  # noqa: E402  (solo il parser del config.yaml, in lettura)
 import ytcore  # noqa: E402
 from ytcore import emit, log  # noqa: E402
 
@@ -106,12 +139,26 @@ REVIEWER = "youtube:producer"
 LANGS = ("en", "zh")
 MARKER = "_yt-reverse.json"                   # un video e un tratto per cartella (check_out_reuse)
 HEAD_BYTES = 64 << 20                         # come rea (pipeline._sha256_head): sha256 dei primi 64 MiB
-# File che rea scrive in una -o: se ci sono senza il segno del wrapper, la cartella è già stata usata.
-REA_ARTIFACTS = ("breakdown.json", "survey", "_clip.json", "_clip.mp4", "stems", "VIDEO.md", "report.html", "video")
+# File che rea (e il wrapper) scrivono in una -o, con i nomi del wheel: se ci sono senza il segno del wrapper, la
+# cartella è già stata usata.
+REA_ARTIFACTS = ("breakdown.json", "survey", "_clip.json", "_clip.mp4", "stems", "VIDEO.md", "report.html", "video",
+                 "report.md", "shots", "frames", "packaging", "storyboard.jpg", "audio.png", "moments", "sfx",
+                 "review_tasks.json", "review_answers.json", "vlm_cache")
 # Unici file .pth ammessi nella venv di rea (uv crea _virtualenv.pth); con -S non vengono comunque letti.
 SITE_PTH_OK = {"_virtualenv.pth"}
 RESEARCH_PARTS = ("cache", "research", "reverse")
-CLOUD_DIRS = (Path.home() / "Library" / "Mobile Documents", Path.home() / "Library" / "CloudStorage")
+# Cartelle sincronizzate con un servizio esterno (iCloud Drive, Obsidian in iCloud; Google Drive, Dropbox, OneDrive in
+# CloudStorage): due componenti di fila, ovunque nel percorso, in NFC e senza maiuscole.
+CLOUD_PARTS = (("library", "mobile documents"), ("library", "cloudstorage"))
+# Windows (PR 2, non provato su Windows): un componente che è la radice di un servizio di sincronizzazione (OneDrive,
+# anche «OneDrive - Azienda»; iCloud Drive; Dropbox; Google Drive con «My Drive»/«Il mio Drive»).
+CLOUD_NAMES_NT = ("iclouddrive", "icloud drive", "dropbox", "google drive", "my drive", "il mio drive")
+CLOUD_PREFIX_NT = ("onedrive",)
+# Variabili che un percorso della configurazione può usare: valgono come la home (le due home, vedi _for_homes). Su
+# Windows anche USERPROFILE (la cartella del profilo); su macOS USERPROFILE non è della home: conta come le altre.
+HOME_VARS = ("HOME", "USERPROFILE")
+_VAR_REF_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)[^}]*\}|\$([A-Za-z_][A-Za-z0-9_]*)|%([A-Za-z_][A-Za-z0-9_()]*)%")
+FOLDERID_PROFILE = "5E6C858F-0E22-4760-9AFE-EA3317B67173"     # Windows: cartella del profilo dell'account
 
 # Sottocomandi di rea consentiti (stesso elenco in bin/guard.sh, REVERSE_SUBCOMMANDS: lo verifica test_reverse.py).
 SUBCOMMANDS = ("survey", "decompose", "summary", "review", "apply-review", "moments", "tiles", "frames", "videomd",
@@ -204,6 +251,50 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def wheel_file(pins: dict | None = None) -> Path:
+    return ytcore.YT_HOME / (pins or load_pins())["wheel"]["path"]
+
+
+def rea_file_problems(venv: Path | None = None, pins: dict | None = None) -> list[str]:
+    """I file del pacchetto rea_video nella venv sono quelli del wheel incluso nel plugin (il cui sha256 è fissato in
+    setup/rea-pins.json): stesso elenco e stesso sha256, file per file, senza symlink. I __pycache__ non contano: il
+    runner non li legge (-X pycache_prefix). Un file cambiato, mancante o in più vuol dire che qualcuno ha messo mano
+    a venv-rea: yt-reverse non parte (codice di rea alterato girerebbe dentro il runner)."""
+    pins = pins or load_pins()
+    wheel = wheel_file(pins)
+    if not wheel.is_file() or _sha256(wheel) != pins["wheel"]["sha256"]:
+        return ["wheel incluso nel plugin mancante o con SHA256 diverso dal pin: plugin alterato?"]
+    want: dict[str, str] = {}
+    with zipfile.ZipFile(wheel) as z:
+        for info in z.infolist():
+            if info.filename.startswith("rea_video/") and not info.is_dir():
+                want[info.filename] = hashlib.sha256(z.read(info)).hexdigest()
+    sps = site_packages(venv)
+    if not sps:
+        return ["site-packages della venv di rea non trovato"]
+    have: dict[str, Path] = {}
+    for sp in sps:
+        root = sp / "rea_video"
+        for dp, dns, fns in os.walk(root, followlinks=False):
+            links = [d for d in dns if (Path(dp) / d).is_symlink()]
+            dns[:] = [d for d in dns if d != "__pycache__" and d not in links]
+            for name in fns + links:
+                p = Path(dp) / name
+                have[p.relative_to(sp).as_posix()] = p
+    if not have:
+        return ["rea_video non installato nella venv di rea"]
+    missing = sorted(set(want) - set(have))
+    extra = sorted(set(have) - set(want))
+    changed = sorted(r for r in set(want) & set(have)
+                     if have[r].is_symlink() or not have[r].is_file() or _sha256(have[r]) != want[r])
+    out = []
+    for label, items in (("cambiati", changed), ("in più", extra), ("mancanti", missing)):
+        if items:
+            out.append(f"file di rea_video {label} rispetto al wheel del plugin ({', '.join(items[:3])}"
+                       + (f" e altri {len(items) - 3}" if len(items) > 3 else "") + ")")
+    return out
+
+
 def sha256_head(path: Path, limit: int = HEAD_BYTES) -> str:
     """Come rea (pipeline._sha256_head): sha256 dei primi 64 MiB, la chiave del video in breakdown.json."""
     h = hashlib.sha256()
@@ -290,10 +381,18 @@ print(json.dumps(out))
 
 
 def probe_venv(py: Path) -> dict:
-    """Versioni e import (cv2, rapidocr) nella venv di rea, con lo stesso ambiente ripulito dei lanci veri."""
-    tmp = Path(tempfile.mkdtemp(prefix="yt-reverse-probe-"))
+    """Versioni e import (cv2, rapidocr) nella venv di rea, con lo stesso ambiente ripulito dei lanci veri. La cartella
+    temporanea (anche HOME del processo) sta nella cartella temporanea di sistema, mai nel vault o in iCloud."""
+    base = Path(tempfile.gettempdir())
     try:
-        p = subprocess.run([str(py), "-I", "-S", "-B", "-X", "utf8", "-c", _PROBE], capture_output=True, text=True,
+        _no_sync(base, "cartella temporanea (TMPDIR)")
+    except UsageError as exc:
+        return {"error": f"la cartella temporanea di sistema (TMPDIR) è nel vault o in una cartella sincronizzata: "
+                         f"{str(exc)[:400]}"}
+    tmp = Path(tempfile.mkdtemp(prefix="yt-reverse-probe-", dir=str(base)))
+    try:
+        p = subprocess.run([str(py), "-I", "-S", "-B", "-X", "utf8", "-X", f"pycache_prefix={tmp / 'pyc'}",
+                            "-c", _PROBE], capture_output=True, text=True,
                            encoding="utf-8", errors="replace", env=rea_env(tmp), cwd=str(tmp), timeout=180)
         if p.returncode != 0:
             return {"error": (p.stderr or p.stdout).strip()[-300:] or f"exit {p.returncode}"}
@@ -354,6 +453,10 @@ def rea_status(deep: bool = True) -> dict:
     if hooks:
         problems.append(f"codice di avvio estraneo nella venv ({', '.join(p.name for p in hooks[:3])}): qualcuno ha "
                         "messo mano a venv-rea; reinstallala (--force --with-reverse)")
+    files = rea_file_problems(pins=pins)
+    st["rea_files"] = files or "ok"
+    if files:
+        problems += [f"{x}: qualcuno ha messo mano a venv-rea; reinstallala (--force --with-reverse)" for x in files]
     stamp = read_stamp()
     req = requirements_file(pins)
     want = {"wheel": pins["wheel"]["sha256"], "pins": _sha256(PINS_FILE),
@@ -405,9 +508,8 @@ def _tool_dir(binary: str) -> str | None:
     return str(Path(found).parent) if found else None
 
 
-def rea_env(tmpdir: Path, lang: str = "en") -> dict:
-    """Ambiente del processo di rea, ricostruito da zero: nessuna variabile del chiamante passa per caso (chiavi
-    GEMINI_*, GOOGLE_API_KEY, REA_VLM_*, CAPSULE_CINEMA_*, HF_*, REA_CHROME…)."""
+def _path_env() -> dict:
+    """PATH minimo (cartelle di ffmpeg e ffprobe del toolkit, poi quelle di sistema) e, su Windows, SYSTEMROOT."""
     dirs: list[str] = []
     for b in (ytcore.FFMPEG, ytcore.FFPROBE):     # prima l'ffmpeg che usa il toolkit
         d = _tool_dir(b)
@@ -418,12 +520,29 @@ def rea_env(tmpdir: Path, lang: str = "en") -> dict:
         root = os.environ.get("SYSTEMROOT") or os.environ.get("SystemRoot") or r"C:\Windows"
         env["SYSTEMROOT"] = root
         dirs += [str(Path(root) / "System32"), root]
-        if os.environ.get("USERPROFILE"):
-            env["USERPROFILE"] = os.environ["USERPROFILE"]
     else:
         dirs += ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]   # /usr/sbin: sysctl e dot_clean
     env["PATH"] = os.pathsep.join(dict.fromkeys(dirs))
-    env["HOME"] = str(Path.home())
+    return env
+
+
+def tool_env() -> dict:
+    """Ambiente di ffprobe e ffmpeg lanciati dal wrapper (media_info, cut_clip): solo PATH (e SYSTEMROOT su Windows).
+    Nessuna variabile del chiamante: con FFREPORT=file=… ffmpeg scriverebbe un log (percorso del video, riga di
+    comando con -o, metadati) dove dice chi lancia, anche nel vault o in iCloud."""
+    return _path_env()
+
+
+def rea_env(tmpdir: Path, lang: str = "en") -> dict:
+    """Ambiente del processo di rea, ricostruito da zero: nessuna variabile del chiamante passa per caso (chiavi
+    GEMINI_*, GOOGLE_API_KEY, REA_VLM_*, CAPSULE_CINEMA_*, HF_*, REA_CHROME, FFREPORT…). HOME (e USERPROFILE su
+    Windows) è la cartella temporanea del lancio, tolta alla fine: rea non usa la home (REA_VIDEO_HOME e
+    REA_VIDEO_MODELS sono impostate qui) e quello che una libreria ci scriverebbe (la telemetria di onnxruntime, se mai
+    partisse) non finisce in nessuna home vera."""
+    env = _path_env()
+    if os.name == "nt":
+        env["USERPROFILE"] = str(tmpdir)
+    env["HOME"] = str(tmpdir)
     env["TMPDIR"] = env["TEMP"] = env["TMP"] = str(tmpdir)
     env["REA_VIDEO_HOME"] = str(REA_HOME)
     env["REA_VIDEO_MODELS"] = str(MODELS)
@@ -435,10 +554,13 @@ def rea_env(tmpdir: Path, lang: str = "en") -> dict:
     return env
 
 
-def runner_command(argv: list[str]) -> list[str]:
+def runner_command(argv: list[str], pycache: Path | None = None) -> list[str]:
     """-I: niente PYTHONPATH, niente cartella dello script; -S: niente modulo site (nessun .pth né sitecustomize prima
-    dell'hook del runner); -B: niente .pyc; -X utf8 (con -I PYTHONUTF8 non vale)."""
-    return [str(venv_python()), "-I", "-S", "-B", "-X", "utf8", str(RUNNER), *argv]
+    dell'hook del runner); -B: niente .pyc scritti; -X pycache_prefix (una cartella vuota del lancio): i .pyc nei
+    __pycache__ della venv non si leggono (con -B Python li leggerebbe ancora, anche se qualcuno li ha alterati), il
+    codice viene sempre dai sorgenti controllati da rea_file_problems; -X utf8 (con -I PYTHONUTF8 non vale)."""
+    cache = ["-X", f"pycache_prefix={pycache}"] if pycache is not None else []
+    return [str(venv_python()), "-I", "-S", "-B", "-X", "utf8", *cache, str(RUNNER), *argv]
 
 
 # ── Percorsi ────────────────────────────────────────────────────────────────
@@ -473,16 +595,400 @@ def _no_src(p: Path, what: str) -> None:
         raise UsageError(f"{what} dentro src/ di una cartella di lavoro ({p}): gli originali non si toccano")
 
 
+# ── Dove yt-reverse non scrive mai (vault e cartelle sincronizzate) ─────────
+# Le radici vietate non dipendono dall'ambiente: valgono insieme la home di HOME (Path.home()) e quella dell'account
+# (account_home(), dal database degli utenti), con il vault di YT_VAULT, del config.yaml di YT_CONFIG e del config.yaml
+# predefinito sotto ognuna delle due home. Con HOME spostata (nel vault, in una cartella qualsiasi) il vault
+# dell'operatore resta vietato; con HOME finta (i test) le radici vere restano vietate e quelle finte si aggiungono.
+def _account_home_posix() -> Path | None:
+    try:
+        import pwd  # noqa: PLC0415  (solo POSIX)
+        return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError, OSError, AttributeError):
+        return None
+
+
+def _win_profile_dir(windll=None) -> str | None:
+    """Cartella del profilo dell'account su Windows (SHGetKnownFolderPath con FOLDERID_Profile): non legge USERPROFILE
+    né HOMEDRIVE/HOMEPATH. None se la chiamata non c'è o fallisce."""
+    try:
+        import ctypes  # noqa: PLC0415
+        import uuid  # noqa: PLC0415
+        windll = windll if windll is not None else getattr(ctypes, "windll", None)
+        if windll is None:
+            return None
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("Data1", ctypes.c_uint32), ("Data2", ctypes.c_uint16), ("Data3", ctypes.c_uint16),
+                        ("Data4", ctypes.c_ubyte * 8)]
+
+        u = uuid.UUID(FOLDERID_PROFILE)
+        guid = GUID(u.time_low, u.time_mid, u.time_hi_version, (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+        out = ctypes.c_wchar_p()
+        hr = windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(out))
+        try:
+            return out.value if hr == 0 and out.value else None
+        finally:
+            windll.ole32.CoTaskMemFree(out)       # va liberata anche se la chiamata fallisce
+    except Exception:  # noqa: BLE001 — qualunque errore: si ripiega su USERPROFILE
+        return None
+
+
+def _account_home_nt(windll=None, environ=None) -> Path:
+    env = os.environ if environ is None else environ
+    p = _win_profile_dir(windll)
+    if p:
+        return Path(p)
+    if env.get("USERPROFILE"):
+        return Path(env["USERPROFILE"])
+    return Path.home()
+
+
+def account_home() -> Path:
+    """La home dell'account che lancia yt-reverse, mai da HOME: POSIX dal database degli utenti
+    (pwd.getpwuid(os.getuid()).pw_dir), Windows dalla cartella del profilo (SHGetKnownFolderPath, FOLDERID_Profile),
+    poi USERPROFILE. Ultimo ripiego: Path.home()."""
+    if os.name == "nt":
+        return _account_home_nt()
+    return _account_home_posix() or Path.home()
+
+
+def _homes() -> list[Path]:
+    out: list[Path] = []
+    for get in (Path.home, account_home):
+        try:
+            h = Path(os.path.abspath(get()))
+        except (RuntimeError, OSError, KeyError, ValueError):
+            continue
+        if h not in out:
+            out.append(h)
+    return out
+
+
+_HOME_VAR_RE = re.compile(r"\$\{(?:HOME|USERPROFILE)\}|\$(?:HOME|USERPROFILE)(?![A-Za-z0-9_])|(?i:%USERPROFILE%)")
+
+
+def foreign_vars(raw: str, nt: bool | None = None) -> list[str]:
+    """Le variabili che raw usa oltre a HOME (e, su Windows, USERPROFILE): $NOME, ${NOME…}, %NOME%."""
+    nt = os.name == "nt" if nt is None else nt
+    allowed = HOME_VARS if nt else ("HOME",)
+    out = []
+    for m in _VAR_REF_RE.finditer(str(raw)):
+        if m.group(3) is not None:                # %NOME% (Windows, maiuscole indifferenti): solo %USERPROFILE%
+            ok = nt and m.group(3).upper() == "USERPROFILE"
+        else:                                     # $NOME o ${NOME}, senza modificatori (${HOME:-…} no)
+            name = m.group(1) or m.group(2)
+            ok = name in allowed and m.group(0) in (f"${{{name}}}", f"${name}")
+        if not ok:
+            out.append(m.group(0))
+    return out
+
+
+def _for_homes(raw: str, homes: list[Path], what: str = "percorso della configurazione") -> list[Path]:
+    """Un percorso della configurazione (o di YT_VAULT, YT_CONFIG) letto per ogni home: «~», $HOME e ${HOME} (su Windows
+    anche USERPROFILE) valgono sia la home di HOME sia quella dell'account. Altre variabili no: chi le sposta
+    (XDG_DATA_HOME=…, OneDrive=…) sposterebbe il vault che yt-reverse rifiuta, e il vault vero resterebbe scrivibile.
+    UsageError: si scrive il percorso per intero."""
+    raw = str(raw).strip()
+    if not raw:
+        return []
+    bad = foreign_vars(raw)
+    if bad:
+        raise UsageError(f"{what} «{raw}» usa {', '.join(bad)}: yt-reverse non sa dov'è il vault se qualcuno sposta "
+                         "quella variabile, e non scrive niente. Scrivi il percorso per intero (o con ~ o $HOME)")
+    out: list[Path] = []
+    for h in homes:
+        t = raw
+        if t == "~" or t.startswith(("~/", "~\\")):
+            t = str(h) + t[1:]
+        t = _HOME_VAR_RE.sub(lambda _m, h=h: str(h), t)
+        out.append(Path(os.path.abspath(Path(t).expanduser())))
+    plain = _config._path(raw)                    # come la legge config.py con l'ambiente di adesso
+    if plain is not None:
+        out.append(Path(os.path.abspath(plain)))
+    return list(dict.fromkeys(out))
+
+
+def _config_files(homes: list[Path]) -> list[Path]:
+    files: list[Path] = []
+    if os.environ.get("YT_CONFIG"):
+        files += _for_homes(os.environ["YT_CONFIG"], homes, "YT_CONFIG")
+    rel = _config.CONFIG_FILE.relative_to(_config.HOME)    # .config/youtube-producer/config.yaml
+    files += [h / rel for h in homes]
+    return list(dict.fromkeys(files))
+
+
+def vault_roots(homes: list[Path] | None = None) -> list[Path]:
+    """Ogni vault configurato: YT_VAULT, vault_path del config.yaml di YT_CONFIG e di quello predefinito sotto ogni
+    home (letti con il parser di config.py, mai scritti). Un config.yaml che esiste ma non si legge ferma yt-reverse:
+    non si sa dov'è il vault."""
+    homes = homes if homes is not None else _homes()
+    raws: list[tuple[str, str]] = []
+    if os.environ.get("YT_VAULT"):
+        raws.append((os.environ["YT_VAULT"], "YT_VAULT"))
+    for f in _config_files(homes):
+        if not f.is_file():
+            continue
+        try:
+            cfg = _config.load_config(f)
+        except _config.ConfigError as exc:
+            raise UsageError(f"configurazione {f} illeggibile ({exc}): yt-reverse non sa dov'è il vault e non scrive "
+                             "niente. Correggi il file")
+        v = cfg.get("vault_path")
+        if v not in (None, "", False):
+            raws.append((str(v), f"vault_path di {f}"))
+    if ytcore.VAULT:                              # già espanso da config.py (con le variabili di adesso)
+        raws.append((str(ytcore.VAULT), "vault_path"))
+    out: list[Path] = []
+    for r, what in raws:
+        out += _for_homes(r, homes, what)
+    return list(dict.fromkeys(out))
+
+
+def refused_roots() -> list[tuple[Path, str]]:
+    """(radice, «vault»|«sync»): le cartelle sincronizzate delle due home e ogni vault configurato."""
+    homes = _homes()
+    roots: list[tuple[Path, str]] = [(h.joinpath(*parts), "sync") for h in homes
+                                     for parts in (("Library", "Mobile Documents"), ("Library", "CloudStorage"))]
+    roots += [(v, "vault") for v in vault_roots(homes)]
+    return roots
+
+
+def _abs(p: Path) -> Path:
+    try:
+        return Path(p).expanduser().resolve()
+    except (OSError, RuntimeError):
+        return Path(os.path.abspath(Path(p).expanduser()))
+
+
+def _key(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _key_parts(p: Path) -> tuple[str, ...]:
+    return tuple(_key(x) for x in Path(os.path.abspath(p)).parts)
+
+
+def _identity(p: Path) -> tuple[int, int] | None:
+    """(device, inode) di un percorso che esiste; None se non esiste o se il volume non dà un'identità (st_ino 0, o
+    st_dev 0 su Windows: alcune condivisioni di rete), che non si confronta con niente."""
+    try:
+        st = os.stat(p)
+    except (OSError, ValueError):
+        return None
+    if st.st_ino == 0 or (os.name == "nt" and st.st_dev == 0):
+        return None
+    return st.st_dev, st.st_ino
+
+
+def _in_root(target: Path, root: Path) -> bool:
+    """target è root o sta sotto root, anche scritto in un altro modo: confronto in NFC senza maiuscole (APFS non le
+    distingue) e per identità sul disco (firmlink come /System/Volumes/Data/Users ↔ /Users, alias): una cartella
+    esistente sopra target che è la stessa di root (o della sua parte esistente più profonda, con il resto uguale)."""
+    t, r = _abs(target), _abs(root)
+    tk, rk = _key_parts(t), _key_parts(r)
+    if tk[:len(rk)] == rk:
+        return True
+    anchor, rest = r, ()
+    while _identity(anchor) is None and anchor.parent != anchor:
+        rest = (_key(anchor.name),) + rest
+        anchor = anchor.parent
+    aid = _identity(anchor)
+    if aid is None:
+        return False
+    for a in (t, *t.parents):
+        if _identity(a) == aid:
+            below = tk[len(_key_parts(a)):]
+            if below[:len(rest)] == rest:
+                return True
+    return False
+
+
+def cloud_parts(parts: tuple[str, ...], nt: bool | None = None) -> bool:
+    """Componenti (in NFC, senza maiuscole) di un percorso sincronizzato: Library/Mobile Documents o
+    Library/CloudStorage; su Windows anche OneDrive*, iCloudDrive, Dropbox, Google Drive, My Drive, Il mio Drive."""
+    if any((parts[i], parts[i + 1]) in CLOUD_PARTS for i in range(len(parts) - 1)):
+        return True
+    if os.name == "nt" if nt is None else nt:
+        return any(c in CLOUD_NAMES_NT or c.startswith(CLOUD_PREFIX_NT) for c in parts)
+    return False
+
+
+def _cloud_path(p: Path) -> bool:
+    """Il percorso passa da una cartella sincronizzata (di qualunque home): vedi cloud_parts."""
+    return cloud_parts(_key_parts(_abs(p)))
+
+
+def _obsidian_vault(p: Path) -> Path | None:
+    """La cartella sopra p che contiene .obsidian/ (un vault di Obsidian, configurato o no)."""
+    t = _abs(p)
+    for a in (t, *t.parents):
+        try:
+            if (a / ".obsidian").is_dir():
+                return a
+        except OSError:
+            continue
+    return None
+
+
 def _no_sync(p: Path, what: str) -> None:
     """Mai nel vault né in cartelle sincronizzate con un servizio esterno: stems, fotogrammi e tratti uscirebbero dal
-    Mac."""
-    vault = ytcore.VAULT
-    if vault and _within(p, Path(vault).expanduser().resolve()):
-        raise UsageError(f"{what} {p} è nel vault: i pacchetti di yt-reverse restano nello studio, fuori dal vault")
-    for d in CLOUD_DIRS:
-        if _within(p, d.resolve() if d.exists() else d):
-            raise UsageError(f"{what} {p} è in una cartella sincronizzata ({d}): yt-reverse non scrive dove un servizio "
-                             "esterno copierebbe stems e fotogrammi; sposta studio_dir fuori da iCloud e CloudStorage")
+    Mac. Vale qualunque sia l'ambiente (HOME, USERPROFILE, YT_*, XDG_*), la cartella corrente, i link e la forma
+    Unicode del percorso: vedi refused_roots, _in_root, _cloud_path e _obsidian_vault."""
+    if _cloud_path(p):
+        raise UsageError(f"{what} {p} è in una cartella sincronizzata (Library/Mobile Documents o Library/CloudStorage): "
+                         "yt-reverse non scrive dove un servizio esterno copierebbe stems e fotogrammi; sposta "
+                         "studio_dir fuori da iCloud e CloudStorage")
+    for root, kind in refused_roots():
+        if _in_root(p, root):
+            if kind == "vault":
+                raise UsageError(f"{what} {p} è nel vault ({root}): i pacchetti di yt-reverse restano nello studio, "
+                                 "fuori dal vault")
+            raise UsageError(f"{what} {p} è in una cartella sincronizzata ({root}): yt-reverse non scrive dove un "
+                             "servizio esterno copierebbe stems e fotogrammi; sposta studio_dir fuori da iCloud e "
+                             "CloudStorage")
+    v = _obsidian_vault(p)
+    if v is not None:
+        raise UsageError(f"{what} {p} è nel vault di Obsidian {v} (ha .obsidian/): i pacchetti di yt-reverse restano "
+                         "nello studio, fuori dal vault")
+
+
+# ── Contenimento (macOS): sandbox del sistema per yt-reverse e i suoi processi ──
+SANDBOX_LIB = "/usr/lib/libsandbox.1.dylib"
+F_GETPATH = 50                                    # fcntl di macOS: il percorso di un file aperto, come lo vede il kernel
+MDNS_SOCKET = "/private/var/run/mDNSResponder"    # la risoluzione dei nomi passa da qui
+
+
+def kernel_path(p: Path) -> str:
+    """Il percorso come lo confronta la sandbox: la parte che esiste presa dal kernel (F_GETPATH: symlink risolti,
+    /tmp → /private/tmp, firmlink, maiuscole e forma Unicode del disco), il resto aggiunto così com'è."""
+    a = Path(os.path.abspath(p))
+    rest: list[str] = []
+    while not os.path.exists(a) and a.parent != a:
+        rest.insert(0, a.name)
+        a = a.parent
+    base = os.path.realpath(a)
+    try:
+        import fcntl  # noqa: PLC0415  (solo POSIX)
+        fd = os.open(str(a), os.O_RDONLY)
+        try:
+            raw = fcntl.fcntl(fd, F_GETPATH, b"\0" * 1024)
+        finally:
+            os.close(fd)
+        base = os.fsdecode(raw.split(b"\0", 1)[0]) or base
+    except (OSError, ImportError, ValueError):
+        pass
+    return os.path.join(base, *rest) if rest else base
+
+
+def _sb_str(s: str) -> str:
+    if any(ord(c) < 32 for c in s):
+        raise SetupError(f"percorso con caratteri di controllo ({s!r}): yt-reverse non sa chiuderlo nella sandbox")
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _sb_paths(dirs: list[Path]) -> list[str]:
+    paths: list[str] = []
+    for r in dirs:
+        k = kernel_path(r)
+        for v in (k, unicodedata.normalize("NFC", k), unicodedata.normalize("NFD", k)):
+            if v not in paths:
+                paths.append(v)
+    return paths
+
+
+def sandbox_profile(roots: list[Path], rewritable: list[Path] | None = None) -> str:
+    """Profilo SBPL: tutto come prima, tranne scritture sotto le radici vietate (in ogni forma: kernel_path in NFC e
+    NFD) e rete IP o risoluzione dei nomi. Con rewritable (anche vuota: i sottocomandi che scrivono) file-write-data è
+    negato ovunque tranne /dev e quelle cartelle (rea-home, dove rea aggiunge righe a un file): si creano file nuovi e
+    si scrive in quelli (anche ffmpeg), si rinomina e si cancella, ma nessun processo apre in scrittura un file che c'era
+    già. Un hard link messo in -o da altri (un secondo nome di una nota del vault: la sandbox vede solo il nome in -o),
+    anche dietro una cartella di -o diventata un symlink, non si può quindi né troncare né riscrivere."""
+    paths = _sb_paths(roots)
+    rules = ["(version 1)", "(allow default)"]
+    if paths:
+        rules.append("(deny file-write* " + " ".join(f"(subpath {_sb_str(p)})" for p in paths) + ")")
+    if rewritable is not None:
+        keep = " ".join(f"(subpath {_sb_str(p)})" for p in ["/dev", *_sb_paths(rewritable)])
+        rules.append(f"(deny file-write-data (require-not (require-any {keep})))")
+    rules += ["(deny network-outbound (remote ip))",
+              f"(deny network-outbound (remote unix-socket (path-literal {_sb_str(MDNS_SOCKET)})))",
+              "(deny network-bind (local ip))"]
+    return "\n".join(rules) + "\n"
+
+
+def _sandbox_lib():
+    import ctypes  # noqa: PLC0415
+    lib = ctypes.CDLL(SANDBOX_LIB)
+    lib.sandbox_init.argtypes = [ctypes.c_char_p, ctypes.c_uint64, ctypes.POINTER(ctypes.c_char_p)]
+    lib.sandbox_init.restype = ctypes.c_int
+    lib.sandbox_check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+    lib.sandbox_check.restype = ctypes.c_int
+    return ctypes, lib
+
+
+def already_sandboxed() -> bool:
+    """Il processo gira già in una sandbox di macOS (Codex, sandbox di Claude Code, sandbox-exec)."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        _, lib = _sandbox_lib()
+        return lib.sandbox_check(os.getpid(), None, 0) == 1
+    except (OSError, AttributeError):
+        return False
+
+
+def contain(rewritable: list[Path] | None = None) -> str:
+    """Chiude yt-reverse e tutti i processi che lancia (ffprobe, ffmpeg, rea e i suoi ffmpeg) in una sandbox di macOS
+    (sandbox_init, irreversibile): niente scritture nei vault configurati e nelle cartelle sincronizzate delle due home
+    (refused_roots), niente rete IP né risoluzione dei nomi; con rewritable (rewritable_dirs: i sottocomandi che
+    scrivono) solo file nuovi, mai un file esistente aperto in scrittura, tranne /dev e rea-home. Va chiamata prima di
+    leggere il video o di scrivere qualcosa: un symlink o un hard link comparso in -o durante il lancio, un
+    ffprobe/ffmpeg diverso o codice alterato non arrivano al vault né agli originali.
+    "sandbox" se applicata; "outer" se il processo è già in un'altra sandbox (macOS non ne accetta una seconda:
+    valgono quella, le scritture del runner sempre su file nuovi e i controlli prima e dopo il lancio); "none" fuori
+    da macOS. SetupError se non si applica per altri motivi (yt-reverse non parte)."""
+    if sys.platform != "darwin":
+        return "none"
+    profile = sandbox_profile([r for r, _ in refused_roots()], rewritable)
+    sys.stderr.flush()
+    saved = os.dup(2)                             # libsandbox scrive su stderr il suo errore inglese: c'è il nostro
+    try:
+        null = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(null, 2)
+        os.close(null)
+        ctypes, lib = _sandbox_lib()
+        err = ctypes.c_char_p()
+        rc = lib.sandbox_init(profile.encode("utf-8"), 0, ctypes.byref(err))
+    except (OSError, AttributeError) as exc:
+        raise SetupError(f"sandbox di macOS non disponibile ({exc}): yt-reverse non parte senza")
+    finally:
+        os.dup2(saved, 2)
+        os.close(saved)
+    if rc == 0:
+        return "sandbox"
+    why = err.value.decode("utf-8", "replace") if err.value else "?"
+    if already_sandboxed():
+        log("yt-reverse: gira già in una sandbox (Codex, sandbox di Claude Code…) e macOS non ne aggiunge una seconda: "
+            "le scritture le limita quella; yt-reverse ricontrolla le cartelle prima e dopo il lancio")
+        return "outer"
+    raise SetupError(f"sandbox di yt-reverse non applicata ({why[:200]}): yt-reverse non parte senza")
+
+
+def rewritable_dirs(plan: "Plan") -> list[Path] | None:
+    """Dove, per contain, un file che c'era si può ancora aprire in scrittura: solo rea-home (rea vi aggiunge righe a
+    un file; il runner rifiuta comunque un file con più nomi). None per status, che non scrive: nessuna regola."""
+    if plan.sub == "status":
+        return None
+    return [REA_HOME]
+
+
+def check_write_roots() -> None:
+    """Le cartelle in cui scrivono il wrapper e rea oltre a -o e CARTELLA (controllate da out_dir e package_dir): la
+    cartella temporanea dello studio (HOME, TMPDIR e cartella corrente di rea), rea-home (sources.json) e i modelli."""
+    _no_sync(_studio() / "tmp", "studio_dir")
+    _no_sync(REA_HOME, "rea-home (stato di rea nella data dir)")
+    _no_sync(MODELS, "modelli di rea (data dir)")
 
 
 def research_dir(p: Path) -> bool:
@@ -916,7 +1422,7 @@ def media_info(path: Path) -> tuple[float | None, str]:
         raise SetupError(f"{ytcore.FFPROBE} non trovato: {ytcore.SETUP_HINT}")
     p = subprocess.run([ytcore.FFPROBE, "-v", "error", "-protocol_whitelist", "file", "-show_entries",
                         "format=duration,format_name", "-of", "json", str(path)], capture_output=True, text=True,
-                       encoding="utf-8", errors="replace")
+                       encoding="utf-8", errors="replace", env=tool_env())
     why = (p.stderr or "").strip().splitlines()[-1:] or [f"exit {p.returncode}"]
     try:
         fmt = json.loads(p.stdout or "{}").get("format") or {}
@@ -961,25 +1467,33 @@ def cut_clip(src: Path, out: Path, start: float, end: float) -> tuple[Path, dict
         return clip, old
     dur = end - start
     tmp = out / "_clip.tmp.mp4"
-    common = [ytcore.FFMPEG, "-nostdin", "-hide_banner", "-v", "error", "-y"]
+    _no_sync(tmp, "file temporaneo del taglio")
+    # -n, mai -y: il nome si toglie prima e ffmpeg crea un file nuovo; un nome rimesso lì nel frattempo (un hard link
+    # verso il vault) lo fa uscire senza scrivere (con 0 su ffmpeg 9: lo dice il controllo prima del rename). Con la
+    # sandbox di yt-reverse aprire in scrittura un file che c'era è comunque negato
+    common = [ytcore.FFMPEG, "-nostdin", "-hide_banner", "-v", "error", "-n"]
     mode = None
     if start < 0.001:
         tmp.unlink(missing_ok=True)            # un link messo lì da altri non viene seguito: ffmpeg scrive un file nuovo
         cmd = common + ["-i", str(src), "-t", f"{dur:.3f}", "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
                         "-movflags", "+faststart", str(tmp)]
-        if subprocess.run(cmd).returncode == 0 and tmp.is_file():
+        if subprocess.run(cmd, env=tool_env()).returncode == 0 and tmp.is_file():
             mode = "copia dei flussi"
     if mode is None:
         tmp.unlink(missing_ok=True)
         cmd = common + ["-ss", f"{start:.3f}", "-i", str(src), "-t", f"{dur:.3f}", "-map", "0:v:0", "-map", "0:a:0?",
                         "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p",
                         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(tmp)]
-        r = subprocess.run(cmd)
+        r = subprocess.run(cmd, env=tool_env())
         if r.returncode != 0 or not tmp.is_file():
             tmp.unlink(missing_ok=True)
             raise RuntimeError(f"taglio con ffmpeg non riuscito (exit {r.returncode})")
         mode = "ricodifica libx264 crf 16"
         log("yt-reverse: tratto ricodificato (taglio preciso): le prove su rumore e compressione valgono meno")
+    st = tmp.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        raise UsageError(f"{tmp} ha più nomi o è un link (comparso durante il taglio): un altro processo lavora in "
+                         f"{out}. Controlla dove è finito il taglio e usa una cartella nuova")
     os.replace(tmp, clip)
     meta = {**want, "mode": mode, "made": _dt.datetime.now().isoformat(timespec="seconds")}
     ytcore.write_json(meta_p, meta)
@@ -1200,10 +1714,16 @@ def sanitize_report(path: Path) -> dict | None:
     raw = path.read_text(encoding="utf-8", errors="surrogateescape")
     new, removed, added = sanitize_html(raw)
     if new != raw:
-        tmp = path.with_name(f".{path.name}.yt-reverse.tmp")
-        tmp.unlink(missing_ok=True)
-        tmp.write_text(new, encoding="utf-8", errors="surrogateescape")
-        os.replace(tmp, path)
+        # file temporaneo nuovo (mkstemp: O_EXCL, nome casuale), poi rename: un nome fisso messo lì da altri (un hard
+        # link verso il vault) non verrebbe mai aperto
+        fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".yt-reverse.tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as fh:
+                fh.write(new)
+            os.replace(tmp, path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
     return {"file": str(path), "remote_removed": removed, "csp_added": added}
 
 
@@ -1222,6 +1742,10 @@ def preflight(plan: Plan) -> None:
     if hooks:
         raise SetupError(f"codice di avvio estraneo nella venv di rea ({', '.join(str(p) for p in hooks[:3])}): "
                          f"qualcuno ha messo mano a venv-rea. yt-reverse non parte: {INSTALL_HINT}, con --force")
+    files = rea_file_problems()
+    if files:
+        raise SetupError(f"{'; '.join(files)}: qualcuno ha messo mano a venv-rea e yt-reverse non parte (il codice "
+                         f"alterato girerebbe nel runner). {INSTALL_HINT}, con --force")
     for b in (ytcore.FFMPEG, ytcore.FFPROBE):
         if not ytcore.which(b):
             raise SetupError(f"{b} non trovato: {ytcore.SETUP_HINT}")
@@ -1237,7 +1761,10 @@ def check_input(plan: Plan) -> None:
     """Prima del controllo del setup (un rifiuto è un rifiuto, exit 2, anche se rea non c'è):
     - VIDEO: file multimediale locale (niente playlist), al massimo 300 s senza --clip (survey, decompose, stems),
       tratto di --clip dentro il video, -o senza link e mai già usata per un altro video o tratto;
-    - CARTELLA: senza link; il video sorgente, se serve, è il file giusto (sha256 della testa) e multimediale."""
+    - CARTELLA: senza link; il video sorgente, se serve, è il file giusto (sha256 della testa) e multimediale;
+    - mai nel vault né in cartelle sincronizzate: -o e CARTELLA (out_dir, package_dir), la cartella temporanea dello
+      studio, rea-home e i modelli (check_write_roots)."""
+    check_write_roots()
     if plan.pkg is not None:
         no_links(plan.pkg, plan.sub)
         if plan.sub in PACKAGE_SOURCE_NEEDED + PACKAGE_SOURCE_OPTIONAL:
@@ -1304,6 +1831,7 @@ def run(plan: Plan) -> int:
     except OSError as exc:   # data dir non scrivibile (sandbox di Codex): rea perde solo sources.json
         log(f"yt-reverse: {REA_HOME} non scrivibile ({exc}): rea non potrà ricordare dove sta il video")
     tmp_root = studio / "tmp"
+    _no_sync(tmp_root, "studio_dir")              # già in check_input; di nuovo prima di creare qualcosa
     tmp_root.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="yt-reverse-", dir=str(tmp_root)))
     rc = 1
@@ -1319,7 +1847,7 @@ def run(plan: Plan) -> int:
             except (ValueError, OSError):
                 pass
     try:
-        cmd = runner_command(plan.argv)
+        cmd = runner_command(plan.argv, tmp / "pyc")
         log("$ rea-video " + " ".join(ytcore._q(a) for a in plan.argv) + "   (venv-rea, rete chiusa)")
         sys.stdout.flush()
         sys.stderr.flush()
@@ -1341,6 +1869,13 @@ def run(plan: Plan) -> int:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
+        try:                                   # anche la cartella del lancio (fotogrammi temporanei di ffmpeg)
+            no_links(tmp, "cartella temporanea del lancio")
+            late_tmp = None
+        except UsageError as exc:
+            late_tmp = str(exc)
+        except OSError:
+            late_tmp = None
         shutil.rmtree(tmp, ignore_errors=True)
         if plan.sub in SANITIZE_AFTER and plan.out is not None:
             try:
@@ -1350,6 +1885,11 @@ def run(plan: Plan) -> int:
                         + (", CSP aggiunta" if res["csp_added"] else "") + ")")
             except OSError as exc:
                 log(f"yt-reverse: report.html non ripulito ({exc}): non aprirlo nel browser")
+        late = links_after(plan) or late_tmp
+        if late:
+            log(f"yt-reverse: ATTENZIONE: {late} — comparso durante il lancio: controlla dove sono finiti i file di "
+                "rea e cancella la cartella")
+            rc = rc or 2
         for s, h in old_handlers.items():
             try:
                 signal.signal(s, h)
@@ -1358,17 +1898,41 @@ def run(plan: Plan) -> int:
     return rc
 
 
+def links_after(plan: Plan) -> str | None:
+    """Dopo il lancio: la cartella in cui rea ha scritto (-o o CARTELLA) non ha link né percorsi cambiati. Con la
+    sandbox di yt-reverse un link comparso intanto non porta comunque nel vault né nelle cartelle sincronizzate (un
+    symlink lo risolve il kernel, un hard link non si apre in scrittura); senza (sandbox esterna, Windows) rea scrive
+    comunque file nuovi e questo è l'ultimo controllo, che segnala anche un hard link riscritto da ffmpeg nei pochi
+    microsecondi tra il suo controllo -n e l'apertura. Il motivo, o None."""
+    top = plan.out or plan.pkg
+    if top is None:
+        return None
+    try:
+        if top.is_symlink() or os.path.realpath(top) != str(top):
+            return f"{top} è diventata un link (o un link è comparso nel suo percorso)"
+        no_links(top, str(top))
+    except UsageError as exc:
+        return str(exc)
+    except OSError:
+        return None
+    return None
+
+
 def usage_text() -> str:
     return __doc__
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, sandbox: bool = False) -> int:
+    """sandbox=True (il comando yt-reverse vero, da __main__): contain() prima di leggere il video o scrivere. I test
+    chiamano main() nello stesso processo e senza sandbox (sandbox_init non si toglie più)."""
     argv = list(sys.argv[1:] if argv is None else argv)
     try:
         plan = build_plan(argv)
         if plan.help:
             print(usage_text())
             return 0
+        if sandbox:
+            contain(rewritable_dirs(plan))
         if plan.sub == "status":
             emit(True, **rea_status(deep=True))
             return 0
@@ -1390,4 +1954,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sandbox=True))

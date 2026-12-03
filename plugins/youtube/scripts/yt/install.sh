@@ -387,7 +387,15 @@ REA_WHEEL_SHA="$(rea_pin wheel.sha256)"; REA_WHEEL="$YT_HOME/$(rea_pin wheel.pat
 REA_REQ="$YT_HOME/$(rea_pin requirements.darwin-arm64)"; REA_N="$(rea_pin models)"; REA_N="${REA_N:-0}"
 REA_VENV_BYTES="$(rea_pin venv_bytes)"; REA_VER="$(rea_pin rea_video.version)"; REA_COMMIT="$(rea_pin rea_video.commit)"
 rea_stamp_want() { printf 'wheel=%s\npins=%s\nreq=%s\n' "$REA_WHEEL_SHA" "$(sha256 "$REA_PINS")" "$(sha256 "$REA_REQ")"; }
-rea_venv_ok() { [ -x "$REA_PY" ] && [ "$(cat "$REA_STAMP" 2>/dev/null)" = "$(rea_stamp_want)" ]; }
+# Codice di avvio estraneo nella venv (.pth diversi da _virtualenv.pth, sitecustomize, usercustomize) e .env accanto
+# ai pacchetti: gli stessi controlli di `yt-reverse status` (site_hooks, site_env_files). Una venv così non è «ok»
+# nemmeno senza --force: si ricrea da zero, senza mai lanciarla.
+rea_stray() {   # site-packages di macOS (lib/python3.x) e di Windows (Lib), quello che esiste
+  find "$REA_VENV"/lib/python3*/site-packages "$REA_VENV"/Lib/site-packages -maxdepth 1 \
+       \( \( -name '*.pth' ! -name '_virtualenv.pth' \) \
+       -o -name 'sitecustomize*' -o -name 'usercustomize*' -o -name '.env' \) 2>/dev/null | head -n 3 | tr '\n' ' '
+}
+rea_venv_ok() { [ -x "$REA_PY" ] && [ "$(cat "$REA_STAMP" 2>/dev/null)" = "$(rea_stamp_want)" ] && [ -z "$(rea_stray)" ]; }
 rea_models_missing() {   # «file|url|sha256|byte» dei modelli assenti o diversi dal pin
   local i f
   for ((i = 0; i < REA_N; i++)); do
@@ -703,10 +711,9 @@ if [ "$REA_TODO" = 1 ]; then
     # elenca (anche dopo un aggiornamento del pin): niente risoluzione delle dipendenze, opencv-python è tolto apposta
     # .pth estranei, sitecustomize o usercustomize girerebbero a ogni avvio di quel Python, anche quando uv lo interroga:
     # una venv così si ricrea da zero, senza mai lanciarla
-    REA_STRAY="$(find "$REA_VENV"/lib/python3*/site-packages -maxdepth 1 \( \( -name '*.pth' ! -name '_virtualenv.pth' \) \
-                 -o -name 'sitecustomize*' -o -name 'usercustomize*' \) 2>/dev/null | head -n 3 | tr '\n' ' ')"
+    REA_STRAY="$(rea_stray)"
     if [ -n "$REA_STRAY" ]; then
-      say "  codice di avvio estraneo nella venv (${REA_STRAY% }): la ricreo da zero"
+      say "  codice di avvio estraneo o .env nella venv (${REA_STRAY% }): la ricreo da zero"
       rm -rf "$REA_VENV"
     elif [ "$FORCE" = 1 ] || ! "$REA_PY" -I -S -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))' 2>/dev/null; then
       rm -rf "$REA_VENV"
@@ -716,10 +723,9 @@ if [ "$REA_TODO" = 1 ]; then
        && "$UV" pip sync --python "$REA_PY" --require-hashes --compile-bytecode "$REA_REQ" \
        && "$UV" pip install --python "$REA_PY" --no-deps --compile-bytecode "$REA_WHEEL"; then
       # di nuovo dopo l'installazione (un pacchetto del lock non ne mette): niente controllo con site attivo se ci sono
-      REA_STRAY="$(find "$REA_VENV"/lib/python3*/site-packages -maxdepth 1 \( \( -name '*.pth' ! -name '_virtualenv.pth' \) \
-                   -o -name 'sitecustomize*' -o -name 'usercustomize*' \) 2>/dev/null | head -n 3 | tr '\n' ' ')"
+      REA_STRAY="$(rea_stray)"
       if [ -n "$REA_STRAY" ]; then
-        REA_ERR="codice di avvio estraneo nella venv (${REA_STRAY% }): rilancia con --force --with-reverse"
+        REA_ERR="codice di avvio estraneo o .env nella venv (${REA_STRAY% }): rilancia con --force --with-reverse"
       else
       REA_CHECK="$(env -i HOME="$HOME" PATH=/usr/bin:/bin ORT_DISABLE_TELEMETRY=1 "$REA_PY" -I -B -X utf8 -c '
 import importlib.metadata as m, os, site, sys

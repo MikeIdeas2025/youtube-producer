@@ -35,9 +35,15 @@ Nothing else from the upstream repository is used: not `scripts/install_skill.sh
 
 ## Runtime behaviour changed without modifying the package
 
-`lib/rea_runner.py` starts `rea_video.cli.main(argv)` in `<data>/venv-rea` with `python -I -S -B -X utf8` (`-S`: no
-`site` module, so no `.pth` file or `sitecustomize` of the environment runs), in an environment rebuilt from scratch by
-`lib/reverse.py` (PATH with the toolkit's ffmpeg first, HOME, TMPDIR/TEMP, `REA_VIDEO_HOME=<data>/rea-home`,
+`lib/rea_runner.py` starts `rea_video.cli.main(argv)` in `<data>/venv-rea` with `python -I -S -B -X utf8 -X
+pycache_prefix=<empty run folder>` (`-S`: no `site` module, so no `.pth` file or `sitecustomize` of the environment
+runs; the prefix: no `.pyc` from the environment's `__pycache__` folders is read, the code comes from the sources).
+Before each run `lib/reverse.py` checks every file of the installed `rea_video` package against the vendored wheel
+(SHA-256 file by file; changed, extra or missing files stop the run), and on macOS closes itself and every process it
+starts in a system sandbox (`sandbox_init`): no writes under configured vaults or synced folders, no network. The
+runner runs in an environment rebuilt from scratch by
+`lib/reverse.py` (PATH with the toolkit's ffmpeg first, HOME and TMPDIR/TEMP both set to the run's own temporary
+folder, deleted afterwards, so nothing lands in a real home; `REA_VIDEO_HOME=<data>/rea-home`,
 `REA_VIDEO_MODELS=<data>/models/rea`, `REA_VIDEO_LANG`, `ORT_DISABLE_TELEMETRY=1`, `PYTHONUTF8=1`, `YT_REVERSE_TOOLS`
 with the exact paths of the toolkit's ffmpeg and ffprobe; no API keys). Before importing anything from the
 environment the runner:
@@ -58,7 +64,15 @@ environment the runner:
 - puts the wrapper's strict content policy (`default-src 'none'; img-src 'self' data: file:; style-src
   'unsafe-inline'; media-src 'self' file:`) in front of `rea_video.report._CSP`, so every `report.html` rea writes
   fetches nothing from the network from the start (the runner stops if `_CSP` is missing: a new rea needs a new
-  runner).
+  runner);
+- makes every write create a new file: `open`, `io.open` and `os.open` calls that would truncate an existing file
+  remove that name and create a new one (`O_CREAT|O_EXCL|O_NOFOLLOW`), and appending to or editing a file with more
+  than one name is refused; rea's `ffmpeg` runs with `-n` instead of `-y` after its output name is removed, and image
+  sequences and `-update` frames come back through a pipe (`-f image2pipe`, the same bytes) and are written the same
+  way. A hard link planted in the output folder does not carry rea's output into the file it points to; without the
+  `yt-reverse` sandbox one gap is left, the few microseconds between ffmpeg's `-n` check and its open. On macOS the
+  system sandbox of `yt-reverse` also denies opening an existing file for writing anywhere except `/dev` and
+  `<data>/rea-home`, which closes that gap.
 
 `yt-reverse` also allows only the local subcommands (`survey`, `decompose`, `summary`, `review`, `apply-review`,
 `moments`, `tiles`, `frames`, `videomd`, `stems`, `probe`), always adds `--no-vlm` (and `--no-asr --no-speakers` to

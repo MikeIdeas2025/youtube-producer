@@ -208,8 +208,17 @@ solo se un vault è configurato: `vault_path` o `YT_VAULT`; i percorsi di lavoro
 branch (la PR di apprendimento la apre solo la sessione principale con l'OK dell'operatore, il merge è sempre umano);
 rea-video fuori da `yt-reverse` (`rea-video`, `python -m rea_video`, il venv `venv-rea` anche da cd, variabili, glob,
 link o `find -exec {}`, pip su di esso), Capsule Cinema, `remake_reference.py` e gli installer di ChatCut; `yt-reverse`
-con `--vlm`, `--env-file` o un sottocomando non consentito; le variabili che spostano studio, data dir, configurazione,
-vault o ffmpeg (`YT_STUDIO=…`, `export YT_DATA=…`, `env YT_FFMPEG=…`); `ln` verso originali, vault o stato di rea.
+con `--vlm`, `--env-file` o un sottocomando non consentito; ogni comando che nomina `venv-rea`, `rea-home` o `models/rea`
+(salvo un solo `ls`, `du`, `stat` o `file`); le variabili che spostano home, studio, data dir, configurazione, vault,
+segreti o ffmpeg o che eseguono codice all'avvio della shell (`HOME`, `USERPROFILE`, `YT_*` della configurazione,
+`PYTHONPYCACHEPREFIX`, `BASH_ENV`, `ENV`, `ZDOTDIR`: `HOME=…`, `export`, `env -u`, `unset`, `read`, `printf -v`,
+`${YT_STUDIO:=…}`, graffe, `$'…'`, `trap`, codice costruito con `$(…)`…; anche `FFREPORT` e `XDG_*_HOME`); `ln` (e
+`link`, `gln`, `cp -l`/`-s`, `install -l`, `pax -rwl`, `rsync --link-dest`, `cpio -pl`, link creati da codice python,
+perl, ruby o node) verso originali, vault, cartelle sincronizzate o stato di rea; `find` che esegue o passa avanti quello
+che trova nello stato di rea; `sandbox-exec`. È un controllo sul testo: per vault, cartelle sincronizzate e rete la
+difesa vera è `yt-reverse`, che fa scrivere a rea solo file nuovi (un hard link messo nella cartella non viene
+riscritto; senza la sandbox di yt-reverse resta solo lo spazio di pochi microsecondi tra il controllo di `ffmpeg -n` e
+la sua apertura) e su macOS si chiude in una sandbox del sistema con tutti i processi che lancia.
 Verifica: `bin/guard.sh --selftest` (regole, filtro `agent_type`, prova end-to-end via stdin con un profilo di prova;
 lo esegue anche `yt-doctor`).
 

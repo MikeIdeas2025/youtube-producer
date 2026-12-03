@@ -27,14 +27,43 @@
 #      python -c/node -e), `git push`, `gh pr merge|create|ready` e `gh api` che scrive su PR o branch: la PR di
 #      apprendimento la apre solo la sessione principale con l'OK dell'operatore, e il merge è sempre umano.
 #      L'agente scrive le proposte (`yt-learn propose`), mai la PR, mai un push
-#   9. rea-video solo attraverso yt-reverse (rete chiusa, VLM spento): mai `rea-video`, `python -m rea_video`,
-#      rea_runner.py, install_skill.sh né programmi della venv-rea (anche da cd, variabili, glob, link o
-#      `find -exec {}`, che esegue i file trovati); niente pip/uv su rea-video o sulla venv-rea, né scritture o link
-#      verso venv-rea, rea-home o models/rea; mai Capsule Cinema (capsule-cinema, remake_reference.py) né installer
-#      di ChatCut; `yt-reverse` solo con i sottocomandi consentiti e mai con --vlm o --env-file (anche abbreviate).
-#      Niente variabili che spostano studio, data dir, configurazione, vault o ffmpeg (YT_STUDIO, YT_DATA, YT_CONFIG,
-#      YT_VAULT, YT_CHANNELS_DIRS, YT_FFMPEG, YT_FFPROBE, CLAUDE_PLUGIN_DATA, CLAUDE_CONFIG_DIR: prefisso, export,
-#      env VAR=): porterebbero i comandi yt-* fuori dai loro controlli. `ln` non punta a originali, vault o stato di rea
+#   9. rea-video solo attraverso yt-reverse (rete chiusa, VLM spento): mai `rea-video`, `python -m rea_video` (anche
+#      col nome scritto a pezzi in python -c, chr(), bytes.fromhex, "a"."b" di perl o in un here-doc letto da python),
+#      rea_runner.py, install_skill.sh né programmi della venv-rea (anche da cd, variabili, glob, graffe {a,b} e
+#      {a..b}, $'\x…', link, copie rinominate riconosciute dalla forma della venv, `find -exec {}`); niente pip/uv su
+#      rea-video o sulla venv-rea, né il wheel incluso (vendor/rea-video/*.whl) copiato, scompattato o installato; mai
+#      Capsule Cinema (capsule-cinema, remake_reference.py) né installer di ChatCut; `yt-reverse` solo con i
+#      sottocomandi consentiti e mai con --vlm o --env-file (anche abbreviate o in una variabile), mai dentro
+#      `sandbox-exec`. Un comando che nomina un percorso dentro venv-rea, rea-home o models/rea (anche relativo, da
+#      variabili, ~, glob, graffe o link; negli argomenti, in PYTHONPATH=…, nelle redirezioni, nelle sostituzioni, nel
+#      testo) o una cartella che li contiene con un verbo che copia, archivia, sposta o cancella (cp, rsync, tar, zip,
+#      ditto, mv, rm, cpio, pkgbuild, xar, zstd, gzip…, python -m tarfile|zipfile|shutil) è bloccato, salvo comandi che
+#      guardano soltanto: ls, du, stat, file, yt-reverse o yt-doctor (anche con && o ;), con l'uscita al più in pipe
+#      verso head, tail, sort, wc, grep, uniq, cut o column ed errori in /dev/null. find che parte dallo stato di rea o
+#      da una cartella che lo contiene sotto la home (data dir, ~/.claude/plugins…), o che lo cerca per nome, non
+#      esegue (-exec, -delete…) e non passa quello che trova ad altri comandi (pipe, $(…)). Un percorso che parte dalla
+#      data dir con un pezzo calcolato ($A ignota, ${A/x/v}, $(…)) non si lancia, non si copia e non ci si entra.
+#      Niente variabili che spostano home, studio, data dir, configurazione, vault, segreti, ffmpeg o il suo log, o che
+#      eseguono codice all'avvio di una shell (HOME, USERPROFILE, HOMEDRIVE, HOMEPATH, YT_STUDIO, YT_DATA, YT_CONFIG,
+#      YT_VAULT, YT_CHANNELS_DIRS, YT_SECRETS, YT_FFMPEG, YT_FFPROBE, FFREPORT, XDG_CONFIG_HOME, XDG_DATA_HOME,
+#      XDG_CACHE_HOME, XDG_STATE_HOME, CLAUDE_PLUGIN_DATA, CLAUDE_CONFIG_DIR, PYTHONPYCACHEPREFIX, BASH_ENV, ENV,
+#      ZDOTDIR), in nessuna forma: NOME=, NOME+=, NOME[i]=, export/declare/typeset/local/readonly (con ogni opzione,
+#      anche solo il nome e i nameref -n, con graffe {HOME,X}=, $'HOME=…' o una variabile che contiene NOME=…), env
+#      NOME= (anche $a), env -u/-i/-S, exec -c, unset (anche -m con un pattern), read, printf -v e print -v, mapfile,
+#      getopts, for/select, let, declare -i e l'aritmetica ($((…)), ${x:…}, [[ … ]], indici), ${NOME:=…} e
+#      ${NOME::=…}, set/setenv, launchctl setenv, trap '…', bash -c "$c", source/. di <(…), /dev/stdin o /dev/fd/*,
+#      NOME= dentro $(…), i backtick e gli here-doc letti da una shell, il nome accanto a eval, a <(…) o a una pipe
+#      verso una shell. Niente codice costruito mentre gira (bash -c "$(…)", eval "$(…)", trap "$(…)", xargs che
+#      costruisce il comando, env {} o sh -c {}). NOME= dentro testo che la shell non esegue (virgolette doppie
+#      letterali, here-doc di dati o di codice python, argomenti come make ENV=dev) non conta. `ln` (e link, gln,
+#      cp -l|-s, install -l, pax -rwl, rsync --link-dest; cpio -pl sempre) non punta a originali, vault, cartelle
+#      sincronizzate o stato di rea, né a sorgenti calcolate (glob, $(…)); niente link creati da codice (os.symlink,
+#      os.link, perl link, ruby File.link, node fs.link…). Limite: è un controllo sul testo. Codice in un file (python
+#      x.py, bash x.sh, . x.sh), nomi costruiti con logica vera mentre gira e dati passati a una shell senza un nome
+#      protetto nel testo restano fuori. Per vault, cartelle sincronizzate e rete la difesa vera è yt-reverse: rifiuta
+#      quei percorsi qualunque sia l'ambiente, rea scrive solo file nuovi e su macOS si chiude in una sandbox del
+#      sistema con tutti i suoi processi. rea lanciato fuori da yt-reverse non ha nessuna di queste protezioni (rete,
+#      telemetria, VLM, .env, remake/plan/models)
 #   N. lanciatori: `_run <comando> …` e `bash|sh|zsh <script> …` valgono come il comando che lanciano
 #      (`bash …/_run yt-learn propose-pr` = `yt-learn propose-pr`); le regole valgono anche dentro `bash -c` con le
 #      opzioni unite (`bash -lc`, `sh -ec`, `zsh -xc`), dentro `find -exec …` e dopo le parole chiave della shell
@@ -74,7 +103,7 @@
 set -u
 
 case "${1:-}" in
-  -h|--help) sed -n '2,72p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,102p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 
 if [ "${1:-}" = "--codex" ]; then
@@ -259,6 +288,11 @@ def load_paths():
     except Exception:  # profili illeggibili: nessuna cartella consentita (fail-closed sul vault)
         allowed = []
     set_paths(s["vault_path"], s["studio_dir"], allowed)
+    try:
+        data = ytconfig.layout()["data_dir"]
+    except Exception:  # noqa: BLE001 — senza data dir restano le regole sul nome (venv-rea, rea-home, models/rea)
+        data = None
+    set_rea_roots([data, os.environ.get("GUARD_DATA")])
 PAID_HOSTS = ("api.elevenlabs.io", "generativelanguage.googleapis.com", "api.groq.com", "api.openai.com")
 PAID_RE = re.compile(r"(?<![a-z0-9-])(?:[a-z0-9-]+\.)*(" + "|".join(re.escape(h) for h in PAID_HOSTS) + r")(?![a-z0-9-])", re.I)
 ALLOW_PAID_RE = re.compile(r"^\s*(?:env\s+)?(?:export\s+)?YT_ALLOW_PAID=1(?:\s|;|&|$)")
@@ -273,18 +307,36 @@ REA_STATE_RE = re.compile(r"/(?:venv-rea|rea-home)(?:/|$)|/models/rea(?:/|$)")
 CAPSULE_RE = re.compile(r"capsule[-_]cinema", re.I)
 REMAKE_SCRIPTS = {"remake_reference.py", "run_remake.py"}
 PKG_TOOLS = {"uv", "uvx", "pipx", "conda", "mamba", "micromamba", "poetry", "pdm", "rye", "hatch"}
-# Variabili che spostano studio, data dir (venv, venv-rea, modelli), configurazione, vault o i binari di ffmpeg: con un
-# prefisso l'agente porterebbe yt-reverse e gli altri yt-* fuori dai loro controlli (output nel vault, un ffmpeg
-# qualsiasi lanciato dal runner a rete chiusa).
+# Variabili che spostano home, studio, data dir (venv, venv-rea, modelli, pycache), configurazione, vault, segreti o i
+# binari di ffmpeg, o che fanno eseguire codice all'avvio di una shell: impostate dall'agente porterebbero yt-reverse e
+# gli altri yt-* fuori dai loro controlli (output nel vault, un ffmpeg qualsiasi lanciato dal runner a rete chiusa).
+# Vietate in ogni forma (check_env_names, check_env_forms, check_env_raw).
 PROTECTED_ENV = {"YT_STUDIO", "YT_DATA", "YT_CONFIG", "YT_VAULT", "YT_CHANNELS_DIRS", "YT_FFMPEG", "YT_FFPROBE",
-                 "CLAUDE_PLUGIN_DATA", "CLAUDE_CONFIG_DIR"}
-DECLARE = {"export", "declare", "typeset", "local", "readonly"}
+                 "CLAUDE_PLUGIN_DATA", "CLAUDE_CONFIG_DIR", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "BASH_ENV",
+                 "ENV", "ZDOTDIR", "YT_SECRETS", "PYTHONPYCACHEPREFIX",
+                 # round 2: log di ffmpeg dove dice chi lancia; cartelle XDG (un vault_path che le usa si sposterebbe)
+                 "FFREPORT", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"}
+DECLARE = {"export", "declare", "typeset", "local", "readonly", "integer", "float"}
+ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\+?=")     # NOME=, NOME+=, NOME[i]=
+_PROT_ALT = "|".join(sorted(PROTECTED_ENV, key=len, reverse=True))
+# testo grezzo: ${NOME:=…} / ${NOME=…} ovunque; NOME= (anche NOME+=, NOME[i]=, NOME = in un'aritmetica) fuori dagli
+# apici singoli; il nome come parola (non $NOME né ${NOME}) accanto a codice che arriva da una pipe, da <(…), da uno
+# here-doc o da eval
+PROT_DEFAULT_RE = re.compile(r"\$\{\s*(" + _PROT_ALT + r")\s*:*=")      # ${NOME=…}, ${NOME:=…}, zsh ${NOME::=…}
+PROT_ASSIGN_RE = re.compile(r"(?<![\w$./-])(" + _PROT_ALT + r")(?:\[[^\]]*\])?\s*(?:\+|[-*/%&|^]|<<|>>)?=(?!=)")
+PROT_WORD_RE = re.compile(r"(?<![\w$])(?<!\$\{)(" + _PROT_ALT + r")(?![\w])")
+FED_CODE_RE = re.compile(
+    r"\|&?\s*(?:sudo\s+)?(?:\S*/)?(?:(?:ba|z|da|k|c|tc)?sh|fish)\b"
+    r"|(?:^|[\s;&|({!`])(?:(?:\S*/)?(?:(?:ba|z|da|k|c|tc)?sh|fish)|source|\.)(?:\s+-\S+)*\s*(?:<\(|<<|<(?!\()|/dev/stdin|/dev/fd/)"
+    r"|(?:^|[\s;&|({!`])eval\b")
+NAMEREF_RE = re.compile(r"(?:^|[\s;&|({!`])(?:declare|typeset|local)\s+(?:[-+]\w+\s+)*-\w*n")
+SOURCE_DYN_RE = re.compile(r"(?:^|[\s;&|({!`])(?:source|\.)(?:\s*<\(|\s+(?:/dev/stdin\b|/dev/fd/|/proc/))")
 CHATCUT_FETCH_RE = re.compile(r"\b(?:curl|wget|irm|iwr|invoke-webrequest|invoke-restmethod)\b[^\n]*chatcut"
                               r"|chatcut[^\n]*\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b|chatcut[^\n]*\|\s*iex\b", re.I)
-SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh"}
 INTERP = {"python", "python3", "perl", "ruby", "node"}
 WRAPPERS = {"sudo", "doas", "command", "builtin", "exec", "nohup", "time", "nice", "caffeinate", "env",
-            "timeout", "xargs", "stdbuf"}
+            "timeout", "xargs", "stdbuf", "noglob", "nocorrect"}
 HF_SUBS = ("publish", "cloud", "lambda", "cloudrun")
 REDIR_OUT = {">", ">>", "&>", "&>>", ">|", ">&", "1>", "2>"}
 REDIR_IN = {"<", "<<", "<<-", "<<<", "<&"}
@@ -392,8 +444,183 @@ def strip_heredocs(cmd):
     return "\n".join(out)
 
 
+_ANSI_SIMPLE = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t",
+                "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+
+def _ansi_body(s, i):
+    """Il testo di $'…' decodificato come fa la shell, da i (dopo l'apice) all'apice di chiusura: (testo, indice dopo
+    l'apice) o None se l'apice non si chiude."""
+    out, n = [], len(s)
+    while i < n:
+        c = s[i]
+        if c == "'":
+            return "".join(out), i + 1
+        if c == "\\" and i + 1 < n:
+            d = s[i + 1]
+            m = None
+            if d in _ANSI_SIMPLE:
+                out.append(_ANSI_SIMPLE[d])
+                i += 2
+                continue
+            if d in "01234567":
+                m = re.match(r"[0-7]{1,3}", s[i + 1:])
+                out.append(chr(int(m.group(0), 8) & 0xFF))
+                i += 1 + len(m.group(0))
+                continue
+            if d in "xuU":
+                m = re.match(r"[0-9A-Fa-f]{1,%d}" % {"x": 2, "u": 4, "U": 8}[d], s[i + 2:])
+            if m:
+                try:
+                    out.append(chr(int(m.group(0), 16)))
+                except (ValueError, OverflowError):
+                    pass
+                i += 2 + len(m.group(0))
+                continue
+            if d == "c" and i + 2 < n:
+                out.append(chr(ord(s[i + 2]) & 0x1F))
+                i += 3
+                continue
+            out.append(c + d)
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    return None
+
+
+def decode_ansi_c(text):
+    """$'…' (ANSI-C: \\x76, \\166, \\u…, \\c…) → '…' con il testo già decodificato, e $"…" → "…": la shell li decodifica
+    prima di eseguire, così il guard vede quello che la shell vedrà (venv-rea, HOME= scritti con gli escape)."""
+    if "$'" not in text and '$"' not in text:
+        return text
+    out, i, n, dq = [], 0, len(text), False
+    while i < n:
+        c = text[i]
+        if c == "\\" and i + 1 < n:
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        if c == "'" and not dq:
+            j = text.find("'", i + 1)
+            if j < 0:
+                out.append(text[i:])
+                break
+            out.append(text[i:j + 1])
+            i = j + 1
+            continue
+        if c == '"':
+            dq = not dq
+        elif c == "$" and not dq and text[i + 1:i + 2] == "'":
+            r = _ansi_body(text, i + 2)
+            if r is None:
+                out.append(text[i:])
+                break
+            body, i = r
+            out.append("'" + body.replace("'", "'\\''") + "'")
+            continue
+        elif c == "$" and not dq and text[i + 1:i + 2] == '"':
+            i += 1                                # $"…" (testo da tradurre): per la shell è "…"
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def substitutions(text):
+    """I comandi dentro $(…), `…`, <(…) e >(…) (non $((…)), non tra apici singoli): la shell li esegue, la
+    tokenizzazione li vede come una parola sola. Solo il primo livello (analyze li apre uno dentro l'altro)."""
+    out, i, n, dq = [], 0, len(text), False
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "'" and not dq:
+            j = text.find("'", i + 1)
+            i = n if j < 0 else j + 1
+            continue
+        if c == '"':
+            dq = not dq
+            i += 1
+            continue
+        if c == "`":
+            j = i + 1
+            while j < n and text[j] != "`":
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i + 1:j].replace("\\`", "`"))
+            i = j + 1
+            continue
+        if (c == "$" or (c in "<>" and not dq)) and text[i + 1:i + 2] == "(" and text[i + 1:i + 3] != "((":
+            depth, j, dq2 = 1, i + 2, False
+            while j < n and depth:
+                d = text[j]
+                if d == "\\":
+                    j += 2
+                    continue
+                if d == "'" and not dq2:
+                    k = text.find("'", j + 1)
+                    j = n if k < 0 else k + 1
+                    continue
+                if d == '"':
+                    dq2 = not dq2
+                elif not dq2 and d == "(":
+                    depth += 1
+                elif not dq2 and d == ")":
+                    depth -= 1
+                j += 1
+            out.append(text[i + 2:j - 1] if depth == 0 else text[i + 2:])
+            i = j
+            continue
+        i += 1
+    return [x for x in out if x.strip()]
+
+
+def heredocs(cmd):
+    """[(lettore, corpo)] degli here-doc: lettore = «shell» (bash/sh/zsh… senza script, o con -s, o il cui testo va in
+    pipe a una shell), «code» (python/node/perl/ruby che legge il codice dallo stdin) o «data» (cat, tee, git…).
+    Il corpo di una shell è codice: analyze lo analizza come comandi; quello di un interprete si controlla per rea; i
+    dati restano dati (niente NOME= cercato dentro un brief o un JSON)."""
+    lines = cmd.replace("\\\n", " ").split("\n")
+    out, pending = [], []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if pending:
+            dash, delim, kind, body = pending[0]
+            if (line.lstrip("\t") if dash else line) == delim:
+                out.append((kind, "\n".join(body)))
+                pending.pop(0)
+            else:
+                body.append(line)
+            i += 1
+            continue
+        for m in HEREDOC.finditer(line):
+            before = re.split(r"&&|\|\||[;|({]", line[:m.start()])[-1]
+            after = line[m.end():]
+            kind = "data"
+            try:
+                argv = shlex.split(re.sub(r"\d*[<>]+&?\S*", " ", before))
+            except ValueError:
+                argv = []
+            a, _ = core(argv, {}) if argv else ([], {})
+            exe = os.path.basename(a[0]) if a else ""
+            if exe in SHELLS and (not shell_script_argv(a[1:]) or shell_script_argv(a[1:])[:1] == ["-"]):
+                kind = "shell"
+            elif exe.rstrip("0123456789.") in INTERP | {"pythonw", "py", "osascript"} and \
+                    (not positionals(a[1:], ("-c", "-e", "-m", "-W", "-X", "-E")) or "-" in a[1:]):
+                kind = "code"
+            if re.search(r"\|&?\s*(?:sudo\s+)?(?:\S*/)?(?:(?:ba|z|da|k|c|tc)?sh|fish)\b", after):
+                kind = "shell"
+            pending.append((m.group(1) == "-", m.group(3), kind, []))
+        i += 1
+    for dash, delim, kind, body in pending:       # here-doc non chiuso: il resto è il corpo
+        out.append((kind, "\n".join(body)))
+    return out
+
+
 def tokenize(cmd):
-    cmd = strip_heredocs(cmd.replace("\\\n", " "))
+    cmd = strip_heredocs(decode_ansi_c(cmd.replace("\\\n", " ")))
     lex = shlex.shlex(cmd, posix=True, punctuation_chars="();<>|&\n")
     lex.whitespace = " \t\r"
     lex.commenters = ""
@@ -453,19 +680,33 @@ def core(argv, env):
         if a[0] in SHELL_KEYWORDS:
             a = a[1:]
             continue
-        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", a[0]):
-            k, v = a[0].split("=", 1)
-            assigns[k] = v
+        m = ASSIGN_RE.match(a[0])
+        if m:
+            name, val = m.group(1), a[0].split("=", 1)[1]
+            if a[0][m.end() - 2:m.end()] == "+=":          # NOME+=…: si aggiunge al valore che c'era
+                val = assigns.get(name, (env or {}).get(name, os.environ.get(name, ""))) + val
+            assigns[name] = val
             a = a[1:]
             continue
         b = os.path.basename(a[0])
         if b in WRAPPERS:
             a = a[1:]
-            while a and (a[0].startswith("-") or (b == "env" and "=" in a[0])):
+            if b == "env":
+                a = env_options([v for t in a for v in brace_variants(t)], assigns, env)   # env {HOME,X}=…
+                continue
+            if b == "xargs":
+                a, built = xargs_command(a)
+                if built:
+                    assigns[XARGS_BUILT] = built      # lo giudica check_command (in Codex dopo le regole C2)
+                continue
+            while a and a[0].startswith("-"):
                 opt = a.pop(0)
-                if b == "env" and "=" in opt and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", opt):
-                    k, v = opt.split("=", 1)
-                    assigns[k] = v
+                if b == "exec" and not opt.startswith("--"):
+                    if "c" in opt[1:]:
+                        raise Block("exec -c: lancia il comando con l'ambiente vuoto, cioè senza HOME e le altre "
+                                    "variabili protette (regola 9)")
+                    if "a" in opt[1:] and opt.endswith("a"):
+                        a = a[1:]                  # exec -a NOME: il valore non è il comando
                 if b in ("nice", "sudo", "stdbuf") and opt in ("-n", "-u", "-g", "-o", "-e", "-i"):
                     a = a[1:]
             if b == "timeout" and a and re.match(r"^\d", a[0]):
@@ -473,6 +714,106 @@ def core(argv, env):
             continue
         break
     return a, assigns
+
+
+XARGS_VALUE = {"-I", "-J", "-L", "-n", "-P", "-R", "-S", "-s", "-E", "-d", "-a", "--max-args", "--max-procs",
+               "--arg-file", "--delimiter", "--max-lines", "--replace", "-i"}
+
+
+XARGS_BUILT = "\0xargs"
+
+
+def xargs_command(a):
+    """xargs [opzioni] comando …: il comando che xargs lancia. Se il testo che arriva da xargs (la stringa di -I/-J/-i,
+    o gli argomenti in coda) diventa il comando, o un'assegnazione di env, o lo script di sh -c, il comando è costruito
+    mentre gira (`printf 'HO%sME=…' | xargs -I{} env {} …`, `… | xargs -I{} sh -c {}`): bloccato (regola 9)."""
+    a = list(a)
+    rep = None
+    while a and a[0].startswith("-") and a[0] != "-":
+        opt = a.pop(0)
+        if opt in ("-I", "-J", "--replace") and a:
+            rep = a.pop(0)
+        elif opt.startswith(("-I", "-J")) and len(opt) > 2:
+            rep = opt[2:]
+        elif opt == "-i" or opt.startswith("--replace="):
+            rep = opt.split("=", 1)[1] if "=" in opt else "{}"
+        elif opt in XARGS_VALUE and a:
+            a.pop(0)
+    if a and rep:
+        exe = os.path.basename(a[0])
+        built = rep in a[0] or (exe == "env" and any(rep in t for t in a[1:2])) or \
+            (exe in SHELLS and shell_has_c(a[1:]) and rep in shell_c_script(a[1:]))
+        if built:
+            return a, (f"xargs che costruisce il comando, un'assegnazione o uno script dal testo che riceve ({rep}): "
+                       "l'hook non vede che cosa eseguirà (variabili protette, venv-rea; regola 9)")
+    return a, None
+
+
+ENV_VALUE_SHORT = "uCSPLUa"          # opzioni corte di env (GNU e BSD) che prendono un valore
+ENV_VALUE_LONG = {"--unset", "--chdir", "--split-string", "--argv0"}
+
+
+def env_options(a, assigns, env):
+    """env [opzioni] [NOME=valore …] [comando …]: registra le assegnazioni, apre -S/--split-string (il testo diventa
+    argomenti), salta i valori di -C/-P/-L/-U/-a; -i, «-» e --ignore-environment (tolgono tutto l'ambiente) e
+    -u/--unset di una variabile protetta sono vietati. Restituisce il comando che env lancia."""
+    a = list(a)
+    while a:
+        t = a[0]
+        if t == "--":
+            a = a[1:]
+            break
+        if t in ("-", "--ignore-environment"):
+            raise Block(f"env {t}: lancia il comando senza ambiente, cioè senza HOME e le altre variabili protette "
+                        "(regola 9)")
+        if t.startswith("--"):
+            name, eq, val = t.partition("=")
+            a = a[1:]
+            if name in ENV_VALUE_LONG and not eq and a:
+                val, a = a[0], a[1:]
+            if name == "--unset":
+                check_var_name(val, env, "env --unset")
+            elif name == "--split-string":
+                try:
+                    a = shlex.split(val) + a
+                except ValueError:
+                    raise Block("env --split-string con un testo non analizzabile (regola 9)")
+            continue
+        if t.startswith("-") and len(t) > 1:
+            a = a[1:]
+            for i, ch in enumerate(t[1:], 1):
+                if ch == "i":
+                    raise Block("env -i: lancia il comando senza ambiente, cioè senza HOME e le altre variabili "
+                                "protette (regola 9)")
+                if ch in ENV_VALUE_SHORT:
+                    val = t[i + 1:]
+                    if not val and a:
+                        val, a = a[0], a[1:]
+                    if ch == "u":
+                        check_var_name(val, env, "env -u")
+                    elif ch == "S":
+                        try:
+                            a = shlex.split(val) + a
+                        except ValueError:
+                            raise Block("env -S con un testo non analizzabile (regola 9)")
+                    break
+            continue
+        if "$" in t:                          # env $a … con a='HOME=…': la parola espansa è un'assegnazione
+            for w in expand_vars(t, env).split():
+                mm = ASSIGN_RE.match(w)
+                if mm:
+                    check_env_names({mm.group(1): w.split("=", 1)[1]})
+        m = ASSIGN_RE.match(t)
+        if m:
+            assigns[m.group(1)] = t.split("=", 1)[1]
+            a = a[1:]
+            continue
+        break
+    while a and ASSIGN_RE.match(a[0]):        # env -- NOME=valore comando
+        m = ASSIGN_RE.match(a[0])
+        assigns[m.group(1)] = a[0].split("=", 1)[1]
+        a = a[1:]
+    return a
 
 
 def positionals(args, takes_value=()):
@@ -557,37 +898,77 @@ def find_exec_argvs(args):
 # ── regole sui comandi ──────────────────────────────────────────────────────
 def check_command(argv, redirs, state, depth):
     cwd, env = state["cwd"], state["env"]
+    collect_rea_hits(argv, redirs, state)
     for r in redirs:
         if r.isdigit() or r == "-" or r == "/dev/null":
             continue
         check_protected(expand(r, cwd, env), r, "redirezione in scrittura")
     a, assigns = core(argv, env)
-    check_env_names(assigns)
+    built = assigns.pop(XARGS_BUILT, None)
+    if built:
+        raise Block(built)
+    check_env_names(assigns, state)
+    ints = state.get("intvars") or set()
+    for k, v in assigns.items():                  # declare -i n; n='HOME=1' (assegnazione aritmetica)
+        if k in ints and PROT_WORD_RE.search(str(v)):
+            raise Block(f"{k}={v}: {k} è una variabile intera (declare -i) e il valore è un'aritmetica che assegna "
+                        f"{PROT_WORD_RE.search(str(v)).group(1)}: {PROTECTED_MSG}")
     if not a:
         state["env"].update(assigns)   # VAR=valore da solo: vale per i comandi successivi
         return
     exe = os.path.basename(a[0])
     args = a[1:]
+    check_env_forms(exe, args, state)
+    if exe not in DECLARE | SHELLS | {"[[", "((", "let", "eval", "trap", "alias", "set", "source", ".", "fc"}:
+        # argomenti di un comando qualsiasi: NOME= lì è testo (make ENV=dev), non un'assegnazione della shell
+        state.setdefault("literals", []).extend(t for t in args if PROT_ASSIGN_RE.search(t)
+                                                and not re.search(r"[$`\[\]{}()]", t))
 
-    if exe in ("cd", "pushd") and args:
-        state["cwd"] = expand(args[0], cwd, env)
+    if exe in ("cd", "pushd"):
+        if args:
+            # cd in una cartella calcolata ($(ls | grep …), $X ignota) mentre si è nella zona di rea (data dir o sopra lo
+            # stato di rea): non si sa dove si arriva (F6: cd <data> && cd "$(ls | grep 'rea$')" && ./bin/python)
+            if computed(args[0], env) and under_zone(nfc(cwd)):
+                raise Block(f"cd {args[0][:60]}: cartella calcolata mentre si è nella data dir del plugin (o sopra lo "
+                            "stato di rea): potrebbe essere la venv-rea (regola 9)")
+            computed_rea(args[0], cwd, env, "cd")
+        state["cwd"] = expand(args[0], cwd, env) if args else HOME      # cd da solo: la home
         return
     if exe in DECLARE:
         names = {}
         for t in args:
-            if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t):
-                k, v = t.split("=", 1)
-                names[k] = v
-        check_env_names(names)
+            m = ASSIGN_RE.match(t)
+            if m:
+                names[m.group(1)] = t.split("=", 1)[1]
+        state["env"].update(names)            # anche declare/typeset/local/readonly A=…: il valore conta dopo
         if exe == "export":
-            state["env"].update(names)
             return
 
-    # comandi annidati: bash -c "…" (anche con le opzioni unite: -lc, -ec, -xc), eval "…"
+    # comandi annidati: bash -c "…" (anche con le opzioni unite: -lc, -ec, -xc), eval "…", trap '…' SEGNALE. Le
+    # assegnazioni davanti (A=… bash -c '…$A…') valgono dentro; uno script che è una variabile si analizza anche
+    # espanso (c='HOME=… cmd'; bash -c "$c"); uno script che è l'uscita di un comando ($(…), `…`) è costruito mentre
+    # gira e l'hook non lo vede: bloccato.
+    cmd_env = {**env, **assigns}
+    nested = None
     if depth < 4 and ((exe in SHELLS and shell_has_c(args)) or exe == "eval"):
-        script = " ".join(args) if exe == "eval" else shell_c_script(args)
-        if script:
-            analyze(script, dict(state), depth + 1)
+        nested = " ".join(args) if exe == "eval" else shell_c_script(args)
+    elif depth < 4 and exe == "trap" and args:
+        nested = args[1] if args[0] == "--" and len(args) > 1 else args[0]
+        nested = "" if nested.startswith("-") else nested
+    if nested:
+        if re.match(r"\s*(?:\$\(|`)", nested):
+            raise Block(f"{exe} con codice che è l'uscita di un comando ({nested[:60]}): costruito mentre gira, l'hook "
+                        "non vede che cosa esegue (variabili protette, venv-rea; regola 9)")
+        sub = dict(state)
+        sub["env"] = dict(cmd_env)
+        analyze(nested, sub, depth + 1)
+        wide = expand_vars(nested, cmd_env)
+        if wide != nested:
+            sub = dict(state)
+            sub["env"] = dict(cmd_env)
+            analyze(wide, sub, depth + 1)
+        check_env_raw_text(nested)
+        check_env_raw_text(wide)
 
     # N. lanciatori: bash|sh|zsh <script> … e _run <comando> … valgono come il comando che lanciano; anche i comandi
     # di find -exec
@@ -599,6 +980,7 @@ def check_command(argv, redirs, state, depth):
         if exe == "_run" and args and (args[0].startswith("yt-") or args[0] == "thumbvision"):
             check_command(args, [], state, depth + 1)
         if exe == "find":
+            check_find_rea(args, state)
             for sub in find_exec_argvs(args):
                 if os.path.basename(sub[0]) == "{}":
                     raise Block("find -exec {}: esegue i file trovati, qualunque siano (anche i programmi della "
@@ -657,8 +1039,8 @@ def check_command(argv, redirs, state, depth):
         if LEARN_PR_RAW.search(text) or GH_WRITE_RAW.search(text) or GIT_PUSH_RAW.search(text):
             raise Block(f"{exe} che lancia propose-pr, git push o gh pr merge/create: vietato all'agente (13 §9.3)")
 
-    # 9. rea-video solo attraverso yt-reverse
-    check_rea(a, cwd, env)
+    # 9. rea-video solo attraverso yt-reverse (con le assegnazioni davanti: env -S '…${A}…' le usa)
+    check_rea(a, cwd, cmd_env)
 
     # 6/7. scritture distruttive e vault
     if exe in ("rm", "unlink", "rmdir", "trash", "srm"):
@@ -667,15 +1049,30 @@ def check_command(argv, redirs, state, depth):
     elif exe == "mv":
         for t in positionals(args, ("-t", "-S")):
             check_protected(expand(t, cwd, env), t, "mv")
-    elif exe in ("cp", "rsync", "ditto", "install", "ln", "gcp"):
-        pos = positionals(args, ("-t", "-S", "-e", "--exclude", "--include", "-m", "-o", "-g"))
+    elif exe in ("cp", "rsync", "ditto", "install", "ln", "gcp", "link", "gln"):
+        pos = positionals(args, ("-t", "-S", "-e", "--exclude", "--include", "-m", "-o", "-g")
+                          + (("-l", "-B", "-f", "-M", "-T") if exe == "install" else ()))
         if pos:
             dest = pos[-1]
             if "-t" in args and args.index("-t") + 1 < len(args):
                 dest = args[args.index("-t") + 1]
             check_protected(expand(dest, cwd, env), dest, f"{exe} (destinazione)")
-            if exe == "ln":
-                check_ln_sources(args, pos, dest, cwd, env)
+            if exe in ("ln", "gln", "link") or makes_links(exe, args):
+                check_ln_sources(args, pos, dest, cwd, env, state)
+            if exe == "rsync":
+                check_link_dest(args, dest, cwd, env)
+    elif exe == "pax" and pax_copy(args):
+        pos = positionals(args, ("-f", "-s", "-o", "-p", "-x", "-b", "-B", "-E", "-G", "-T", "-U"))
+        if pos:
+            dest = pos[-1]
+            check_protected(expand(dest, cwd, env), dest, "pax (destinazione)")
+            if any(t.startswith("-") and not t.startswith("--") and "l" in t[1:] for t in args):
+                check_ln_sources(args, pos, dest, cwd, env, state)
+    elif exe == "cpio" and any(t.startswith("-") and not t.startswith("--") and "p" in t[1:] for t in args) \
+            and any(t.startswith("-") and not t.startswith("--") and "l" in t[1:] for t in args):
+        raise Block("cpio -p con -l: crea hard link di file che l'hook non vede (arrivano dallo stdin); un link in una "
+                    "cartella di yt-reverse porterebbe i file di rea dentro una nota o un originale. Usa ln, che il "
+                    "guard controlla (regola 9)")
     elif exe in ("tee", "touch", "mkdir", "truncate"):
         for t in positionals(args, ("-s", "-m", "-r", "-t", "-d")):
             check_protected(expand(t, cwd, env), t, exe)
@@ -715,32 +1112,250 @@ def git_subcommand(args):
     return None
 
 
-def check_env_names(names):
-    """9. VAR=… davanti a un comando, da sola, con export/declare o env VAR=: mai le variabili di PROTECTED_ENV."""
+PROTECTED_MSG = ("queste variabili spostano home, studio, data dir, configurazione, vault, segreti o ffmpeg (o fanno "
+                 "eseguire codice all'avvio della shell) e porterebbero yt-reverse e gli altri yt-* fuori dai loro "
+                 "controlli (output nel vault, un ffmpeg qualsiasi). Usa la configurazione dell'operatore così com'è "
+                 "(regola 9)")
+
+
+def check_env_names(names, state=None):
+    """9. VAR=… davanti a un comando, da sola, con export/declare o env VAR=: mai le variabili di PROTECTED_ENV (né
+    un nameref dichiarato con declare -n che punta a una di loro)."""
     bad = sorted(k for k in names if k in PROTECTED_ENV)
     if bad:
-        raise Block(f"{', '.join(bad)}=…: queste variabili spostano studio, data dir, configurazione, vault o ffmpeg e "
-                    "porterebbero yt-reverse e gli altri yt-* fuori dai loro controlli (output nel vault, un ffmpeg "
-                    "qualsiasi). Usa la configurazione dell'operatore così com'è (regola 9)")
+        raise Block(f"{', '.join(bad)}=…: {PROTECTED_MSG}")
+    refs = (state or {}).get("namerefs") or {}
+    for k, v in names.items():
+        if k in refs and expand_vars(str(v), (state or {}).get("env") or {}).strip() in PROTECTED_ENV:
+            raise Block(f"{k}={v}: {k} è un nameref (declare -n) e così punterebbe a {v}: {PROTECTED_MSG}")
 
 
-def check_ln_sources(args, pos, dest, cwd, env):
+def check_var_name(raw, env, what):
+    """Un nome di variabile che il comando assegna, toglie o lega (unset, read, export, for…): mai protetto, mai
+    calcolato ($(…), `…`, una variabile sconosciuta), perché allora potrebbe esserlo."""
+    name = expand_vars(raw, env)
+    if "$" in name or "`" in name:
+        raise Block(f"{what} con un nome di variabile calcolato ({raw}): potrebbe essere una variabile protetta "
+                    "(regola 9)")
+    if name in PROTECTED_ENV:
+        raise Block(f"{what} {name}: {PROTECTED_MSG}")
+
+
+def _opt_ends_protected(t):
+    """-aHOME, -vHOME, -raHOME: opzione corta con il nome attaccato."""
+    return any(t.endswith(n) and re.fullmatch(r"-[A-Za-z]*", t[:-len(n)]) for n in PROTECTED_ENV)
+
+
+LET_OPS_RE = re.compile(r"^(?:\+\+|--|(?:[-+*/%&|^]|<<|>>)?=(?!=))")
+
+
+def check_env_forms(exe, args, state):
+    """I3: le variabili protette non si impostano, tolgono né legano in nessuna forma della shell (oltre a NOME=… e env,
+    che vedono core() e check_env_names): export/declare/typeset/local/readonly con ogni opzione (anche solo il nome e
+    i nameref -n), unset, read/vared/mapfile/readarray/getopts, printf -v, for/select, let e l'aritmetica, set/setenv
+    (csh, fish), launchctl setenv, source/. di una process substitution, di /dev/stdin o /dev/fd/*."""
+    env = state["env"]
+    args = [v for t in args for v in brace_variants(t)]       # export {HOME,X}=…, HOM{E,}=…, unset {YT_VAULT,X}
+    if exe in DECLARE:
+        nameref = False
+        integer = exe == "integer" or any(t[:1] == "-" and "i" in t[1:] and "=" not in t for t in args)
+        for t in args:
+            if integer and not t.startswith(("-", "+")):
+                name = re.split(r"\+?=|\[", t, maxsplit=1)[0]
+                state.setdefault("intvars", set()).add(name)
+                if "=" in t and PROT_WORD_RE.search(t.split("=", 1)[1]):
+                    raise Block(f"{exe} -i {t}: valore aritmetico che assegna una variabile protetta: {PROTECTED_MSG}")
+            if "$" in t and not t.startswith(("-", "+")):     # export $a con a='HOME=…' (la parola si espande)
+                for w in expand_vars(t, env).split():
+                    m = ASSIGN_RE.match(w)
+                    if m:
+                        check_env_names({m.group(1): w.split("=", 1)[1]})
+            if t == "--":
+                continue
+            if t[:1] in "-+" and len(t) > 1 and "=" not in t:
+                nameref = nameref or (t[0] == "-" and "n" in t[1:])
+                continue
+            head = re.split(r"\+?=|\[", t, maxsplit=1)[0]
+            check_var_name(head, env, exe)
+            if nameref:
+                val = t.split("=", 1)[1] if "=" in t else ""
+                if val:
+                    check_var_name(val, env, f"{exe} -n {head}=")
+                state.setdefault("namerefs", {})[expand_vars(head, env)] = val
+        return
+    if exe == "unset":
+        patterns = "-m" in args                            # zsh: unset -m 'YT_VA*' (nomi per pattern)
+        for t in args:
+            if not t.startswith("-"):
+                check_var_name(t, env, "unset")
+                if patterns:
+                    import fnmatch
+                    hit = [n for n in PROTECTED_ENV if fnmatch.fnmatchcase(n, expand_vars(t, env))]
+                    if hit:
+                        raise Block(f"unset -m {t}: toglierebbe {', '.join(sorted(hit))}: {PROTECTED_MSG}")
+        return
+    if exe in ("read", "vared", "mapfile", "readarray", "getopts"):
+        for t in args:                                     # il valore arriva mentre gira: la variabile resta ignota
+            if re.fullmatch(r"[A-Za-z_]\w*", t):
+                env.pop(t, None)
+                env[t] = "$" + t
+            if t.startswith("-") and len(t) > 2 and _opt_ends_protected(t):
+                raise Block(f"{exe} {t}: {PROTECTED_MSG}")
+            if expand_vars(t, env) in PROTECTED_ENV:
+                raise Block(f"{exe} … {t}: {PROTECTED_MSG}")
+            if t == "$" or "$(" in t or "`" in t:          # «$» da solo: read $(…) senza virgolette
+                raise Block(f"{exe} con un argomento calcolato ({t}): potrebbe essere il nome di una variabile protetta "
+                            "(regola 9)")
+        return
+    if exe in ("printf", "print"):                         # zsh: print -v NOME …
+        for i, t in enumerate(args):
+            name = args[i + 1] if t == "-v" and i + 1 < len(args) else t[2:] if t.startswith("-v") and len(t) > 2 \
+                else None
+            if name is not None:
+                check_var_name(name, env, f"{exe} -v")
+                if re.fullmatch(r"[A-Za-z_]\w*", name):
+                    env[name] = "$" + name                 # valore costruito mentre gira: ignoto
+            elif t == "--" or not t.startswith("-"):
+                break
+        return
+    if exe in ("for", "select") and args:
+        check_var_name(args[0], env, exe)
+        if len(args) > 2 and args[1] == "in" and re.fullmatch(r"[A-Za-z_]\w*", args[0]):
+            state.setdefault("loopvals", {})[args[0]] = args[2:]          # for f in a b c (i valori, per ln)
+        return
+    if exe == "let":
+        for t in args:
+            if PROT_WORD_RE.search(t):
+                raise Block(f"let {t}: {PROTECTED_MSG}")
+        return
+    m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)(?:\+\+|--)?", exe)
+    if m and m.group(1) in PROTECTED_ENV and (exe != m.group(1) or (args and LET_OPS_RE.match(args[0]))):
+        raise Block(f"{exe} {' '.join(args[:2])}: aritmetica su {m.group(1)}: {PROTECTED_MSG}")    # (( HOME = 1 ))
+    if exe in ("setenv", "unsetenv") and args:
+        check_var_name(args[0], env, exe)
+        return
+    if exe == "set":
+        for t in args:
+            if t in PROTECTED_ENV or (ASSIGN_RE.match(t) and ASSIGN_RE.match(t).group(1) in PROTECTED_ENV):
+                raise Block(f"set {t}: {PROTECTED_MSG}")
+        return
+    if exe == "launchctl" and args[:1] and args[0] in ("setenv", "unsetenv") and len(args) > 1:
+        check_var_name(args[1], env, f"launchctl {args[0]}")
+        return
+    if exe in ("source", ".") and args:          # source <(…) lo vede check_env_raw (SOURCE_DYN_RE)
+        first = args[0]
+        if first in ("-", "/dev/stdin") or first.startswith(("/dev/fd/", "/proc/")):
+            raise Block(f"{exe} {first}: esegue codice che l'hook non vede (stdin o un descrittore), che potrebbe "
+                        "cambiare le variabili protette (regola 9)")
+
+
+def ln_glob(path, raw, cwd, env):
+    """ln con una sorgente glob: per nome (Library/Mob*, Library/*…; stato di rea; vault) e poi per quello che il glob
+    trova davvero (entro il tempo massimo); un glob che non si riesce a vedere in tempo è bloccato."""
+    import fnmatch
+    comps = [c.casefold() for c in nfc(path).split("/") if c]
+    for i in range(len(comps) - 1):
+        try:
+            if fnmatch.fnmatchcase("library", comps[i]) and (fnmatch.fnmatchcase("mobile documents", comps[i + 1])
+                                                            or fnmatch.fnmatchcase("cloudstorage", comps[i + 1])):
+                raise Block(f"ln verso {raw[:80]}: il glob può portare in una cartella sincronizzata (iCloud, "
+                            "CloudStorage): un link lì porterebbe i file fuori dal Mac (regola 9)")
+        except re.error:
+            continue
+    if glob_relation(path) & {"inside", "ancestor"}:
+        raise Block(f"ln da {raw[:80]}: il glob può prendere lo stato di rea-video (regola 9)")
+    k = next((i for i, c in enumerate(path.split("/")) if GLOB.search(c)), None)
+    prefix = "/".join(path.split("/")[:k]) or "/"
+    check_protected(prefix, raw, "ln (sorgente)")
+    if VAULT:
+        try:
+            if fnmatch.fnmatchcase(VAULT + "/x", nfc(path).rstrip("/") + "/x") or \
+                    fnmatch.fnmatchcase(VAULT, nfc(path)):
+                raise Block(f"ln verso {raw[:80]}: il glob può essere il vault (regola 9)")
+        except re.error:
+            pass
+    hits, _ = glob_some(path, cap=50)
+    for h in hits:
+        check_protected(os.path.normpath(h), raw, "ln (sorgente)")
+        parts = [x.casefold() for x in nfc(os.path.realpath(h)).split("/") if x]
+        if any((parts[i], parts[i + 1]) in (("library", "mobile documents"), ("library", "cloudstorage"))
+               for i in range(len(parts) - 1)) or rea_state_hit(h, cwd, env):
+            raise Block(f"ln da {raw[:80]}: il glob prende {h[:80]} (cartella sincronizzata o stato di rea; regola 9)")
+
+
+def makes_links(exe, args):
+    """cp/gcp -l|--link|-s|--symbolic-link e install -l (BSD: -l h|s|a|r) creano link invece di copiare."""
+    if exe in ("cp", "gcp"):
+        return any(t in ("--link", "--symbolic-link") or (t.startswith("-") and not t.startswith("--")
+                                                          and ("l" in t[1:] or "s" in t[1:])) for t in args)
+    if exe == "install":
+        return any(t == "-l" or (t.startswith("-l") and not t.startswith("--")) for t in args)
+    return False
+
+
+def pax_copy(args):
+    """pax in modalità copia (-r e -w, anche uniti: -rw, -rwl)."""
+    flags = "".join(t[1:] for t in args if t.startswith("-") and not t.startswith("--"))
+    return "r" in flags and "w" in flags
+
+
+def check_link_dest(args, dest, cwd, env):
+    """rsync --link-dest=CARTELLA: i file uguali diventano hard link di quelli in CARTELLA (relativa: alla
+    destinazione). Come una sorgente di ln."""
+    for i, t in enumerate(args):
+        if t.startswith("--link-dest"):
+            val = t.split("=", 1)[1] if "=" in t else (args[i + 1] if i + 1 < len(args) else "")
+            if not val:
+                continue
+            e = expand_vars(val, env)
+            base = expand(dest, cwd, env)
+            path = expand(val, cwd, env) if e.startswith(("/", "~")) else os.path.normpath(os.path.join(base, e))
+            check_link_source(val, path, cwd, env)
+
+
+def check_link_source(t, path, cwd, env):
+    """Una sorgente di link (ln, link, cp -l, install -l, pax -l, rsync --link-dest): mai originali, vault, cartelle
+    sincronizzate né stato di rea."""
+    check_protected(path, t, "ln (sorgente)")
+    parts = [x.casefold() for x in nfc(path).split("/") if x]
+    if any((parts[i], parts[i + 1]) in (("library", "mobile documents"), ("library", "cloudstorage"))
+           for i in range(len(parts) - 1)):
+        raise Block(f"ln verso {t[:80]}: una cartella sincronizzata (iCloud, CloudStorage) o un vault dentro: un link "
+                    "lì porterebbe i file di rea o del toolkit fuori dal Mac (regola 9)")
+    if rea_state_hit(t, cwd, env) or rea_tree_hit(t, cwd, env) or rea_state_hit(path, cwd, env):
+        raise Block(f"ln da {t[:80]}: stato di rea-video (venv-rea, rea-home, models/rea o una cartella che li "
+                    "contiene): un link è una copia che gira fuori da yt-reverse (regola 9)")
+
+
+def check_ln_sources(args, pos, dest, cwd, env, state=None):
     """ln: anche dove punta il link. Un link a un originale (src/, ~/Downloads), al vault o allo stato di rea, messo
     dove rea o il wrapper scrivono nomi fissi, farebbe sovrascrivere l'originale o finire gli stems nel vault."""
     if "-t" in args:
         srcs = [t for t in pos if t != dest]
     else:
         srcs = pos[:-1] if len(pos) > 1 else pos
-    symbolic = any(t == "--symbolic" or (t.startswith("-") and not t.startswith("--") and "s" in t[1:]) for t in args)
+    symbolic = any(t in ("--symbolic", "--symbolic-link") or (t.startswith("-") and not t.startswith("--")
+                                                              and "s" in t[1:]) for t in args)
     dexp = expand(dest, cwd, env)
     base = dexp if (os.path.isdir(dexp) or dest.endswith("/") or len(srcs) > 1) else os.path.dirname(dexp)
-    for t in srcs:
+    loops = (state or {}).get("loopvals") or {}
+    todo = []
+    for t in srcs:                         # for f in a b; do ln -s "$f" …: i valori del ciclo, uno per uno
+        m = re.fullmatch(r"\$\{?([A-Za-z_]\w*)\}?", t)
+        todo += loops[m.group(1)] if m and m.group(1) in loops else [t]
+    for t in todo:
         e = expand_vars(t, env)
         if e == "~" or e.startswith("~/"):
             e = HOME + e[1:]
+        if UNRESOLVED_RE.search(e) or "$(" in t or "`" in t:
+            raise Block(f"ln con una sorgente calcolata ({t[:60]}: $(…) o variabile ignota): l'hook non vede dove "
+                        "punta il link (vault, iCloud, originali, venv-rea; regola 9)")
         # un symlink relativo vale rispetto alla cartella del link, un hard link rispetto alla cartella corrente
         path = os.path.normpath(os.path.join(base, e)) if symbolic and not e.startswith("/") else expand(t, cwd, env)
-        check_protected(path, t, "ln (sorgente)")
+        if GLOB.search(path):
+            ln_glob(path, t, cwd, env)
+            continue
+        check_link_source(t, path, cwd, env)
 
 
 REA_DIRECT = ("rea-video lanciato senza yt-reverse ({what}): rea va solo attraverso yt-reverse, che chiude la rete, spegne "
@@ -761,8 +1376,59 @@ def check_yt_reverse(args):
         raise Block(f"yt-reverse {pos[0]}: sottocomando non consentito (solo {', '.join(REVERSE_SUBCOMMANDS)}; regola 9)")
 
 
-def venv_rea_path(tok, cwd, env):
-    """Il percorso tok (anche relativo, con variabili, glob o symlink) porta nella venv-rea?"""
+GLOB_MAX_S = 2.0                    # secondi in tutto per l'espansione dei glob di un comando (hook: 10 s, Codex 20 s)
+GLOB_USED = [0.0]
+
+
+def glob_some(p, cap=200):
+    """(primi cap risultati del glob p, False). Il glob gira in un thread con un tempo massimo per tutto il comando: un
+    glob enorme (/*/*/*/*/zz*) non fa scadere l'hook, che in Codex lascerebbe passare il comando; se non finisce in
+    tempo il comando è bloccato (non si sa dove porta)."""
+    import glob as _glob
+    import itertools
+    import threading
+    import time
+    left = GLOB_MAX_S - GLOB_USED[0]
+    slow = Block(f"glob troppo ampio ({p[:80]}): l'hook non riesce a vedere in tempo dove porta (venv-rea, rea-home o "
+                 "models/rea?). Restringi il percorso (regola 9)")
+    if left <= 0:
+        raise slow
+    res = {}
+
+    def work():
+        try:
+            res["v"] = list(itertools.islice(_glob.iglob(p), cap))
+        except (OSError, re.error, ValueError, RecursionError):
+            res["v"] = []
+
+    t0 = time.monotonic()
+    th = threading.Thread(target=work, daemon=True)
+    th.start()
+    th.join(left)
+    GLOB_USED[0] += time.monotonic() - t0
+    if "v" not in res:
+        raise slow
+    return res["v"], False
+
+
+def rea_venv_layout(p):
+    """p è un programma in bin/ (o Scripts\\) di una venv che ha rea_video nel site-packages: la venv-rea, un suo link
+    o una sua copia con un altro nome (F4)."""
+    d = os.path.dirname(os.path.abspath(p))
+    if os.path.basename(d).lower() not in ("bin", "scripts"):
+        return False
+    venv = os.path.dirname(d)
+    try:
+        if not os.path.isfile(os.path.join(venv, "pyvenv.cfg")):
+            return False
+        import glob as _glob
+        return bool(_glob.glob(os.path.join(venv, "lib", "python3*", "site-packages", "rea_video"))
+                    or os.path.isdir(os.path.join(venv, "Lib", "site-packages", "rea_video")))
+    except (OSError, ValueError):
+        return False
+
+
+def _venv_rea_one(tok, cwd, env, expand_glob=True):
     if VENV_REA_RE.search(tok):
         return True
     if not ("/" in tok or "$" in tok or tok.startswith("~")):
@@ -772,19 +1438,514 @@ def venv_rea_path(tok, cwd, env):
         return True
     if GLOB.search(p):
         import fnmatch
-        import glob as _glob
-        if any(c != os.sep and GLOB.search(c) and re.search(r"[A-Za-z]", c) and fnmatch.fnmatch("venv-rea", c)
-               for c in p.split("/")):
-            return True
         try:
-            hits = _glob.glob(p)[:200]
-        except (OSError, re.error):
-            hits = []
-        return any(VENV_REA_RE.search(h) or VENV_REA_RE.search(os.path.realpath(h)) for h in hits)
+            if any(c != os.sep and GLOB.search(c) and re.search(r"[A-Za-z]", c) and fnmatch.fnmatch("venv-rea", c)
+                   for c in p.split("/")):
+                return True
+        except re.error:
+            pass
+        rel = glob_relation(p)
+        if "inside" in rel:               # <data>/*/bin/python: per nome, senza leggere il disco
+            return True
+        if not expand_glob and "unknown" not in rel:
+            return False                  # argomento di un interprete con la data dir nota: basta il nome (RG2-4)
+        try:                              # glob che non nomina la venv-rea: si espande per i link, ma se il disco è
+            hits, _ = glob_some(p)        # lento non si blocca (RG2-4); a data dir ignota il tempo scaduto blocca
+        except Block:
+            if "unknown" in rel:
+                raise
+            return False
+        return any(VENV_REA_RE.search(h) or VENV_REA_RE.search(os.path.realpath(h))
+                   or VENV_REA_RE.search(os.path.realpath(os.path.dirname(h))) or rea_venv_layout(h) for h in hits)
     try:
-        return bool(VENV_REA_RE.search(os.path.realpath(p)))
+        # il percorso intero risolto, la sua cartella risolta (bin/python è un link al Python di base: il realpath
+        # intero esce dalla venv, quello della cartella no) e la forma della venv (copie rinominate)
+        return bool(VENV_REA_RE.search(os.path.realpath(p)) or VENV_REA_RE.search(os.path.realpath(os.path.dirname(p)))
+                    or rea_venv_layout(p))
     except (OSError, ValueError):
         return False
+
+
+def venv_rea_path(tok, cwd, env, expand_glob=True):
+    """Il percorso tok (anche relativo, con variabili, graffe {a,b} e {a..b}, glob, symlink o copie) porta nella
+    venv-rea? expand_glob=False (argomenti di un interprete): con la data dir nota il glob si confronta solo per nome,
+    senza leggere il disco (python3 x.py /*/*/*/*/*.zz non aspetta il disco)."""
+    return any(_venv_rea_one(v, cwd, env, expand_glob) for v in brace_variants(tok))
+
+
+# 9 (I2). Regola unica e prudente sullo stato di rea: se il comando nomina un percorso dentro venv-rea, rea-home o
+# models/rea (anche relativo alla cartella corrente, da variabili, ~, glob, graffe o symlink; negli argomenti, nei
+# valori delle assegnazioni come PYTHONPATH=, nelle redirezioni, nelle sostituzioni e nel testo grezzo) o una cartella
+# che le contiene con un verbo che copia, archivia, sposta o cancella, è bloccato. Unica eccezione: un solo comando
+# semplice (niente ; | & ` $( <( > a capo) che sia yt-reverse, yt-doctor, ls, du, stat o file.
+REA_STATE_ANY_RE = re.compile(r"(?:^|[/\\])(?:venv-rea|rea-home)(?:[/\\]|$)|(?:^|[/\\])models[/\\]+rea(?:[/\\]|$)", re.I)
+REA_STATE_RAW_RE = re.compile(r"[/\\](?:venv-rea|rea-home)(?![\w.-])|(?<![\w.-])(?:venv-rea|rea-home)[/\\]"
+                              r"|(?<![\w.-])models[/\\]+rea(?![\w.-])", re.I)
+REA_STATE_NAMES = ("venv-rea", "rea-home")
+REA_SIMPLE_OK = {"yt-reverse", "yt-doctor", "ls", "du", "stat", "file"}
+REA_TREE_VERBS = {"cp", "gcp", "rsync", "ditto", "install", "ln", "gln", "link", "scp", "mv", "rm", "rmdir", "unlink",
+                  "trash", "srm",
+                  "tar", "gtar", "bsdtar", "zip", "7z", "7za", "pax", "cpio", "aa", "hdiutil", "rclone",
+                  "pkgbuild", "productbuild", "xar", "zstd", "gzip", "bzip2", "xz", "lz4", "jar", "ar", "shar"}
+PY_ARCHIVE_MODULES = {"zipfile", "tarfile", "shutil", "gzip", "bz2", "lzma"}   # python -m tarfile -c x.tar <cartella>
+REA_DEST_LAST = {"cp", "gcp", "rsync", "ditto", "install", "ln", "gln", "link", "scp", "mv", "rclone"}  # ultimo = destinazione
+REA_ROOTS = []                      # <data>/venv-rea, <data>/rea-home, <data>/models/rea (set_rea_roots)
+
+
+REA_WHEELS = []                     # il wheel di rea-video incluso nel plugin (vendor/rea-video/*.whl)
+
+
+def set_rea_wheels(plugin_root=None):
+    """Il wheel incluso è rea intero: copiarlo, scompattarlo o installarlo altrove vuol dire lanciare rea fuori da
+    yt-reverse. Si guarda soltanto (ls, du, stat, file), come la venv-rea."""
+    global REA_WHEELS
+    import glob as _glob
+    REA_WHEELS = []
+    for r in (plugin_root, os.environ.get("CLAUDE_PLUGIN_ROOT"), os.environ.get("GUARD_PLUGIN_ROOT")):
+        if r:
+            for w in _glob.glob(os.path.join(r, "scripts", "yt", "vendor", "rea-video", "*.whl")):
+                for p in {nfc(os.path.normpath(w)), nfc(os.path.realpath(w))}:
+                    if p not in REA_WHEELS:
+                        REA_WHEELS.append(p)
+
+
+def wheel_hit(p):
+    """p (percorso o glob, già espanso) è il wheel incluso di rea-video."""
+    import fnmatch
+    n = nfc(p)
+    if GLOB.search(n):
+        try:
+            return any(fnmatch.fnmatchcase(w, n) for w in REA_WHEELS)
+        except re.error:
+            return False
+    return n in REA_WHEELS or nfc(os.path.realpath(p)) in REA_WHEELS
+
+
+def set_rea_roots(data_dirs):
+    global REA_ROOTS
+    set_rea_wheels()
+    REA_ROOTS = []
+    for d in data_dirs:
+        if not d:
+            continue
+        base = os.path.normpath(os.path.expanduser(str(d)))
+        for rel in ("venv-rea", "rea-home", "models/rea"):
+            for p in {nfc(os.path.join(base, rel)), nfc(os.path.join(os.path.realpath(base), rel))}:
+                if p not in REA_ROOTS:
+                    REA_ROOTS.append(p)
+
+
+BRACE_SEQ_RE = re.compile(r"\{(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])(?:\.\.(-?\d+))?\}")
+
+
+def _brace_seq(m):
+    a, b, step = m.group(1), m.group(2), abs(int(m.group(3) or 1)) or 1
+    if a.lstrip("-").isdigit() != b.lstrip("-").isdigit():
+        return None
+    num = a.lstrip("-").isdigit()
+    x, y = (int(a), int(b)) if num else (ord(a), ord(b))
+    rng = range(x, y + 1, step) if x <= y else range(x, y - 1, -step)
+    return [str(v) if num else chr(v) for v in list(rng)[:64]]
+
+
+def brace_variants(tok, limit=64):
+    """a{b,c}d → [abd, acd] e a{1..3}, {v..v}env-rea (sequenze di numeri o lettere, anche col passo), nell'ordine
+    della shell; al massimo limit varianti."""
+    out, todo = [], [tok]
+    while todo and len(out) < limit:
+        t = todo.pop(0)
+        m = re.search(r"\{([^{}]*,[^{}]*)\}", t)
+        sq = BRACE_SEQ_RE.search(t)
+        if sq and (not m or sq.start() < m.start()):
+            parts = _brace_seq(sq)
+            if parts:
+                todo = [t[:sq.start()] + p + t[sq.end():] for p in parts] + todo
+                continue
+        if not m:
+            out.append(t)
+            continue
+        todo = [t[:m.start()] + part + t[m.end():] for part in m.group(1).split(",")] + todo
+    return out or [tok]
+
+
+def _glob_names_state(path):
+    """Un componente con glob che può essere venv-rea o rea-home, o «rea» con glob dopo «models»."""
+    import fnmatch
+    comps = path.split("/")
+    for i, c in enumerate(comps):
+        if not GLOB.search(c):
+            continue
+        low = c.lower()
+        literal = re.sub(r"\[[^\]]*\]|[*?]", "", low)     # almeno 4 lettere del nome: venv-r*, ven?-rea, *-rea sì;
+        try:                                             # *a* no (lo trova, se c'è, l'espansione vera del glob)
+            if len(literal) >= 4 and any(fnmatch.fnmatch(n, low) for n in REA_STATE_NAMES):
+                return True
+            prev = comps[i - 1].lower() if i else ""
+            if prev and fnmatch.fnmatch("rea", low) and fnmatch.fnmatch("models", prev) \
+                    and len(re.sub(r"\[[^\]]*\]|[*?]", "", prev)) >= 4:
+                return True
+        except re.error:                  # [e-c] e simili: non è un glob valido, conta come testo
+            continue
+    return False
+
+
+def _glob_part(name, pat):
+    """Un componente del percorso (già in NFC senza maiuscole) e un componente del glob: come glob, «*» e «?» non
+    prendono i nomi che iniziano con «.»."""
+    import fnmatch
+    if name.startswith(".") and not pat.startswith("."):
+        return False
+    try:
+        return fnmatch.fnmatchcase(name, nfc(pat))
+    except re.error:
+        return True
+
+
+def glob_relation(p):
+    """Cosa può nominare il glob p rispetto allo stato di rea noto (REA_ROOTS), confrontando i nomi e senza leggere il
+    disco: {"inside"} se può arrivare dentro venv-rea, rea-home o models/rea (o esserne la cartella), {"ancestor"} se
+    può essere una cartella che li contiene. Con REA_ROOTS vuoto: {"unknown"}."""
+    if not REA_ROOTS:
+        return {"unknown"}
+    comps = os.path.normpath(p).split("/")
+    k = next((i for i, c in enumerate(comps) if GLOB.search(c)), len(comps))
+    prefix = "/".join(comps[:k]) or "/"
+    pats = [c for c in comps[k:] if c]
+    out = set()
+    for q in {nfc(os.path.normpath(prefix)), nfc(os.path.realpath(prefix))}:
+        for r in REA_ROOTS:
+            if q != "/" and not inside(r, q):
+                continue
+            rel = [x for x in (r if q == "/" else r[len(q):]).split("/") if x]
+            n = min(len(pats), len(rel))
+            if all(_glob_part(rel[i], pats[i]) for i in range(n)):
+                out.add("inside" if len(pats) >= len(rel) else "ancestor")
+    return out
+
+
+def rea_state_hit(tok, cwd, env):
+    """tok (argomento, valore di un'assegnazione, redirezione) nomina un percorso dentro lo stato di rea?"""
+    for v in brace_variants(tok):
+        m = ASSIGN_RE.match(v)
+        cands = [v]
+        if m:
+            val = v.split("=", 1)[1]
+            cands = [val] + val.split(":")
+        for c in cands:
+            if not c:
+                continue
+            # un nome nudo («venv-rea» in grep venv-rea doc.md) conta solo se, dalla cartella corrente, è davvero lo
+            # stato di rea (una radice nota o un percorso che esiste); con «/», $, ~ o un glob è già un percorso
+            pathish = "/" in c or "\\" in c or "$" in c or c.startswith("~") or GLOB.search(c)
+            if pathish and REA_STATE_ANY_RE.search(c):
+                return True
+            p = expand(c, cwd, env)
+            if pathish and (REA_STATE_ANY_RE.search(p) or (GLOB.search(p) and _glob_names_state(p))):
+                return True
+            if (pathish or os.path.lexists(p)) and wheel_hit(p):
+                return True
+            n = nfc(p)
+            if any(inside(n, r) for r in REA_ROOTS):
+                return True
+            if GLOB.search(p):
+                rel = glob_relation(p)
+                if "inside" in rel:              # <data>/*/bin/python, ~/.claude/plugins/data/*/venv*: per nome
+                    return True
+                if "unknown" in rel:             # data dir ignota: si espande davvero (con un tempo massimo)
+                    hits, _ = glob_some(p)
+                    if any(REA_STATE_ANY_RE.search(h) or REA_STATE_ANY_RE.search(os.path.realpath(h)) for h in hits):
+                        return True
+            elif pathish or os.path.lexists(p):
+                try:
+                    if REA_STATE_ANY_RE.search(os.path.realpath(p)):
+                        return True
+                except (OSError, ValueError):
+                    pass
+    return False
+
+
+def rea_tree_hit(tok, cwd, env):
+    """tok è una cartella che contiene lo stato di rea (la data dir, ~/.claude, la home…)?"""
+    for v in brace_variants(tok):
+        p = expand(v, cwd, env)
+        if GLOB.search(p) and glob_relation(p) & {"ancestor", "inside"}:   # cp -R ~/.claude/* …
+            return True
+        for q in {nfc(p), nfc(os.path.realpath(p))}:
+            if any(inside(r, q) for r in REA_ROOTS):
+                return True
+    return False
+
+
+def zone_dirs():
+    """La «zona» dello stato di rea: le cartelle sopra venv-rea, rea-home e models/rea fino alla data dir e oltre, ma
+    mai la home né sopra (find ~ … | head resta libero); fuori dalla home, quelle con almeno tre componenti."""
+    out = set()
+    home = nfc(HOME)
+    for r in REA_ROOTS:
+        cur = r
+        while True:
+            par = os.path.dirname(cur)
+            if par == cur:
+                break
+            cur = par
+            if inside(home, cur):                     # la home e le cartelle che la contengono: mai
+                break
+            if not inside(r, home) and len([c for c in cur.split("/") if c]) < 3:
+                break
+            out.add(cur)
+    return out
+
+
+def under_zone(p):
+    """p (in NFC, senza maiuscole) è dentro lo stato di rea o dentro una cartella della zona (data dir compresa)."""
+    return any(inside(p, z) for z in zone_dirs() | set(REA_ROOTS))
+
+
+def rea_zone_hit(tok, cwd, env):
+    """tok è lo stato di rea, una cartella della zona (data dir, ~/.claude/plugins…) o qualcosa dentro."""
+    for v in brace_variants(tok):
+        p = expand(v, cwd, env)
+        if GLOB.search(p):
+            if glob_relation(p) & {"inside", "ancestor"}:
+                return True
+            continue
+        for q in {nfc(p), nfc(os.path.realpath(p))}:
+            if under_zone(q):
+                return True
+    return False
+
+
+UNRESOLVED_RE = re.compile(r"\$|`|[{}]")
+
+
+def computed(tok, env):
+    """Il testo non si risolve prima di girare: $(…), `…`, variabili ignote, ${…/…} e simili."""
+    return "$(" in tok or "`" in tok or bool(UNRESOLVED_RE.search(expand_vars(tok, env)))
+
+
+def computed_rea(tok, cwd, env, what):
+    """Un percorso che parte dalla zona di rea (data dir, cartelle sopra lo stato di rea) e poi ha un pezzo calcolato
+    («<data>/$A/bin/python», «<data>/${A/x/v}/…», «~/.claude/$X/…»): potrebbe essere la venv-rea (regola 9)."""
+    e = expand_vars(tok, env)
+    m = UNRESOLVED_RE.search(e)
+    if not m:
+        return
+    head = e[:m.start()]
+    head = head.rsplit("/", 1)[0] if "/" in head else ""
+    if not head:
+        return
+    if under_zone(nfc(expand(head, cwd, env))):
+        raise Block(f"{what} {tok[:80]}: percorso nella data dir del plugin (o sopra lo stato di rea) con un pezzo "
+                    "calcolato mentre gira: potrebbe essere la venv-rea, che gira solo con yt-reverse (regola 9)")
+
+
+FIND_ACTIONS = FIND_EXEC + ("-delete", "-fprint", "-fprint0", "-fprintf", "-fls")
+FIND_PATTERN_OPTS = {"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-lname", "-ilname"}
+REA_SAMPLE_PATHS = ("/d/venv-rea", "/d/venv-rea/bin/python", "/d/venv-rea/bin/rea-video", "/d/venv-rea/bin/activate",
+                    "/d/venv-rea/lib/python3.12/site-packages/rea_video/cli.py", "/d/rea-home",
+                    "/d/rea-home/sources.json", "/d/models/rea", "/d/models/rea/face_detection_yunet_2023mar.onnx")
+
+
+def _find_pattern_rea(opt, pat):
+    """Un pattern di find (-name, -path…) che può trovare venv-rea, rea-home, models/rea o i loro file (almeno tre
+    lettere vere: «*» da solo non conta)."""
+    import fnmatch
+    low = pat.lower()
+    if len(re.sub(r"\[[^\]]*\]|[*?]", "", low)) < 3:
+        return False
+    try:
+        if opt in ("-name", "-iname", "-lname", "-ilname"):
+            names = {os.path.basename(x) for x in REA_SAMPLE_PATHS} | {"rea"}
+            return any(fnmatch.fnmatchcase(n, low) for n in names) and bool(re.search(r"rea|venv", low))
+        return any(fnmatch.fnmatchcase(x, low) for x in REA_SAMPLE_PATHS) and "rea" in low
+    except re.error:
+        return True
+
+
+def check_find_rea(args, state):
+    """F1/F2/F6: find che parte dallo stato di rea o da una cartella della zona (data dir, ~/.claude/plugins…), o che
+    cerca venv-rea, rea-home, models/rea per nome, e che esegue (-exec, -execdir, -ok, -delete, -fprint…) o passa
+    quello che trova a un altro comando (pipe, $(…)): copia, modifica o lancia la venv-rea senza nominarla."""
+    starts = []
+    for t in args:
+        if t.startswith(("-", "(", "!")):
+            break
+        starts.append(t)
+    acts = any(t in FIND_ACTIONS for t in args)
+    # l'uscita che finisce solo su head, sort, wc, grep… resta testo da guardare (find … | head): non conta
+    piped = state.get("piped_out") and any(x not in REA_PIPE_OK for x in state.get("pipe_rest") or [""])
+    out = piped or state.get("subst")
+    if not (acts or out):
+        return
+    cwd, env = state["cwd"], state["env"]
+    pats = [(args[i], args[i + 1]) for i in range(len(args) - 1) if args[i] in FIND_PATTERN_OPTS]
+    if any(rea_zone_hit(t, cwd, env) for t in starts or ["."]) or any(_find_pattern_rea(o, p) for o, p in pats) \
+            or find_wheel(starts or ["."], pats, cwd, env):
+        how = "-exec/-delete" if acts else "l'uscita passata a un altro comando"
+        raise Block(f"find con {how} sullo stato di rea-video (venv-rea, rea-home, models/rea o una cartella che li "
+                    "contiene, anche cercati per nome): copierebbe, cambierebbe o lancerebbe la venv-rea senza "
+                    "nominarla. rea gira solo con yt-reverse; si guarda con ls, du, stat o file (regola 9)")
+
+
+def find_wheel(starts, pats, cwd, env):
+    """find che parte sopra il wheel incluso (vendor/rea-video, sotto la home ma mai la home stessa) e che lo
+    prenderebbe: senza pattern di nome o con un pattern che combacia con il wheel (-name '*.whl')."""
+    import fnmatch
+    home = nfc(HOME)
+    for t in starts:
+        q = nfc(expand(t, cwd, env))
+        if q == home or inside(home, q):
+            continue
+        for w in REA_WHEELS:
+            if not inside(w, q):
+                continue
+            if not pats:
+                return True
+            for o, pat in pats:
+                target = os.path.basename(w) if o in ("-name", "-iname") else w
+                try:
+                    if fnmatch.fnmatchcase(target, pat.lower() if o.startswith("-i") else pat):
+                        return True
+                except re.error:
+                    return True
+    return False
+
+
+# link creati dal codice: python os.link/os.symlink/Path.hardlink_to/link_to, perl link/symlink (anche senza parentesi), ruby
+# File.link/File.symlink/FileUtils.ln*, node fs.link/linkSync/symlinkSync
+CODE_LINK_RE = re.compile(r"\bsymlink\s*\(|\bos\.link\s*\(|\bsymlink_to\s*\(|\bhardlink_to\s*\(|\bsymlinkSync\s*\("
+                          r"|\blink(?:Sync|_to)?\s*\(|\b(?:sym)?link\s+[\"'$]|\bFileUtils\s*\.\s*(?:ln|link|cp_lr)")
+CODE_LINK_PLACES_RE = re.compile(r"mobile documents|cloudstorage|library/mob|\.obsidian|reverse|venv-rea|rea-home"
+                                 r"|models/rea|/src/|downloads", re.I)
+SANDBOX_RE = re.compile(r"sandbox[-_](?:exec|init|apply)|libsandbox", re.I)
+
+
+def check_rea_code(code, what):
+    """Codice di un interprete (python -c, node -e, here-doc letto da python…): niente rea_video, rea_runner né la
+    venv-rea, niente rea_video scritto a pezzi, niente link creati dal codice (un link in -o porterebbe i file di rea
+    fuori), niente sandbox di macOS toccata (yt-reverse ci si chiude dentro)."""
+    if REA_TOKEN_RE.search(code) or REA_STATE_RAW_RE.search(code):
+        raise Block(REA_DIRECT.format(what=f"{what} con rea_video, rea_runner o la venv-rea"))
+    if rea_split_name(code):
+        raise Block(REA_DIRECT.format(what=f"{what} con «rea_video» o la venv-rea scritti a pezzi nel codice"))
+    if CODE_LINK_RE.search(code) and (CODE_LINK_PLACES_RE.search(code) or (VAULT and VAULT in nfc(code))):
+        raise Block(f"{what} che crea link (os.symlink, os.link…) verso o dentro un posto protetto (iCloud, "
+                    "CloudStorage, vault, una cartella di yt-reverse): porterebbe i file di rea nel vault o sugli "
+                    "originali; usa ln, che il guard controlla (regola 9)")
+    if SANDBOX_RE.search(code):
+        raise Block(f"{what} che tocca la sandbox di macOS: yt-reverse ci si chiude dentro (vault e rete); non si "
+                    "aggira (regola 9)")
+
+
+def collect_rea_hits(argv, redirs, state):
+    """I2: segna in state["rea_hits"] i token di questo comando che nominano lo stato di rea (decide() li giudica alla
+    fine, con check_rea_paths)."""
+    hits = state.setdefault("rea_hits", [])
+    cwd, env = state["cwd"], state["env"]
+    if REA_STATE_ANY_RE.search(cwd):
+        hits.append(cwd)
+    for t in list(argv) + [r for r in redirs if not (r.isdigit() or r in ("-", "/dev/null"))]:
+        try:
+            if rea_state_hit(t, cwd, env):
+                hits.append(t)
+        except (re.error, ValueError, OSError):  # glob o percorso illeggibile: resta il controllo sul testo grezzo
+            continue
+    a, _ = core(argv, env)
+    if a and os.path.basename(a[0]).rstrip("0123456789.") in ("python", "pythonw", "py"):
+        args = a[1:]
+        for i, t in enumerate(args):
+            mod = args[i + 1] if t == "-m" and i + 1 < len(args) else t[2:] if t.startswith("-m") and len(t) > 2 else None
+            if mod in PY_ARCHIVE_MODULES:
+                hits += [x for x in args[i + 1:] if not x.startswith("-") and rea_tree_hit(x, cwd, env)]
+                break
+    if a and os.path.basename(a[0]) in REA_TREE_VERBS:
+        exe = os.path.basename(a[0])
+        ops = [t for t in a[1:] if not t.startswith("-")]
+        if exe in REA_DEST_LAST and len(ops) > 1:
+            ops = ops[:-1]
+        for t in ops:                    # cp -R "<data>/$x" … con x letta mentre gira: potrebbe essere la venv-rea
+            computed_rea(t, cwd, env, exe)
+        hits += [t for t in ops if rea_tree_hit(t, cwd, env)]
+    elif a and os.path.basename(a[0]) == "find" and ("-delete" in a or any(os.path.basename(t) in ("rm", "mv")
+                                                                           for t in a)):
+        for t in a[1:]:
+            if t.startswith(("-", "(", "!")):
+                break
+            if rea_tree_hit(t, cwd, env):
+                hits.append(t)
+
+
+REA_PIPE_OK = {"head", "tail", "sort", "wc", "grep", "uniq", "cut", "column"}
+
+
+def rea_simple_ok(cmd):
+    """Comandi che guardano soltanto: ls, du, stat, file, yt-reverse o yt-doctor (anche più d'uno con && o ;), con
+    l'uscita al più in pipe verso head, tail, sort, wc, grep, uniq, cut o column e gli errori in /dev/null
+    (`ls <data>/venv-rea 2>/dev/null | head`, `du -sh <data>/* | sort -h`). Niente sostituzioni, here-doc o
+    redirezioni verso file."""
+    c = re.sub(r"(?<!\S)(?:\d?>>?|&>)\s*/dev/null(?!\S)|(?<!\S)\d>&\d(?!\S)", " ", cmd.strip())
+    if re.search(r"[`\n>]|\$\(|<\(|<<|(?<![|&])&(?![&])", c):
+        return False
+    for seg in re.split(r"&&|\|\||;", c):
+        parts = [x.strip() for x in seg.split("|")]
+        if not parts[0]:
+            continue
+        try:
+            heads = [tokenize(x) for x in parts]
+        except Exception:  # noqa: BLE001
+            return False
+        if not heads[0] or os.path.basename(heads[0][0]) not in REA_SIMPLE_OK:
+            return False
+        if any(not h or os.path.basename(h[0]) not in REA_PIPE_OK for h in heads[1:]):
+            return False
+    return True
+
+
+def check_rea_paths(cmd, hits):
+    """I2, alla fine di decide(): testo grezzo e token segnati da collect_rea_hits."""
+    raw = cmd.replace("~/", HOME + "/").replace("${HOME}", HOME).replace("$HOME", HOME)
+    m = REA_STATE_RAW_RE.search(raw)
+    if (m or hits) and not rea_simple_ok(cmd):
+        what = m.group(0) if m else hits[0]
+        raise Block(f"comando che nomina lo stato di rea-video ({what[:80]}: venv-rea, rea-home o models/rea, o una "
+                    "cartella che li contiene): rea gira solo con yt-reverse e la sua venv, il suo stato e i modelli li "
+                    "gestisce yt-install; si possono solo guardare, con un comando semplice ls, du, stat o file "
+                    "(regola 9)")
+
+
+# rea_video scritto a pezzi nel codice di python -c / node -e (concatenazioni, join): controllo al meglio sul testo
+REA_SPLIT_FRAG1 = re.compile(r"(?:^|[^a-z0-9])rea[_-]?$", re.I)
+REA_SPLIT_FRAG2 = re.compile(r"^[_-]?vid(?:eo)?(?:$|[^a-z])", re.I)
+
+
+def _code_literals(text):
+    """Le costanti scritte a pezzi in codice python/perl/node rese testo: chr(95) → '_', bytes.fromhex('…') → il
+    testo, \\x5f → _, "ven"."v-rea" (perl) → "ven"+"v-rea". Al meglio: un nome costruito con logica vera resta fuori."""
+    t = re.sub(r"\bchr\(\s*(\d{1,3})\s*\)", lambda m: "'" + chr(int(m.group(1))) + "'" if int(m.group(1)) < 128
+               else m.group(0), text)
+
+    def hexs(m):
+        try:
+            return "'" + bytes.fromhex(m.group(2)).decode("latin-1") + "'"
+        except ValueError:
+            return m.group(0)
+    t = re.sub(r"\bbytes\.fromhex\(\s*(['\"])([0-9a-fA-F\s]+)\1\s*\)(?:\.decode\(\s*\))?", hexs, t)
+    t = re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)), t)
+    return re.sub(r"(['\"])\s*\.\s*(['\"])", r"\1+\2", t)
+
+
+def rea_split_name(text):
+    text = _code_literals(text)
+    collapsed = re.sub(r"[\s'\"+,()\[\]{}\\]|\.join|\bjoin\b", "", text)
+    merged = re.sub(r"(['\"])\s*[+,]?\s*(['\"])", "", text)      # 'rea'+'_'+'vi'+'deo' → 'rea_video'
+    if any(re.search(r"(?<![a-z0-9])rea[_-]video|venv-rea|rea-home", x, re.I) for x in (collapsed, merged)):
+        return True
+    lits = [m.group(2) for m in re.finditer(r"(['\"])(.*?)(?<!\\)\1", text, re.S)]
+    if not (any(REA_SPLIT_FRAG1.search(x) for x in lits) and any(REA_SPLIT_FRAG2.search(x) for x in lits)):
+        return False
+    # i due pezzi contano solo se il codice li unisce (+, join, format, %, f-string, import per nome):
+    # print('rea', 'video') resta libero (RG2-3)
+    return bool(re.search(r"\+|\bjoin\b|\bformat\b|%|\bf['\"]|\$\{|import_module|__import__|\bconcat\b|\.\.", text))
 
 
 def check_rea(a, cwd=None, env=None):
@@ -795,27 +1956,45 @@ def check_rea(a, cwd=None, env=None):
     exe = os.path.basename(a[0])
     low = exe.lower()
     args = a[1:]
+    if low == "sandbox-exec":
+        raise Block("sandbox-exec: chiuderebbe yt-reverse in una sandbox esterna, e macOS non gli lascerebbe aggiungere "
+                    "la sua (niente scritture nel vault e nelle cartelle sincronizzate, niente rete): vietato "
+                    "all'agente (regola 9)")
+    # comando calcolato ("$(find …)", `…`, $X ignota, <data>/$A/bin/python): rea_video, rea_runner e rea-video negli
+    # argomenti bloccano comunque; un percorso che parte dalla zona di rea con un pezzo calcolato pure
+    if computed(a[0], env):
+        if any(REA_TOKEN_RE.search(t) for t in args) or rea_split_name(" ".join(args)):
+            raise Block(REA_DIRECT.format(what="comando calcolato con rea_video, rea_runner o rea-video negli argomenti"))
+        computed_rea(a[0], cwd, env, "comando")
     in_venv = venv_rea_path(a[0], cwd, env)
     if low in ("rea-video", "rea_video", "rea-video.exe") or in_venv:
         raise Block(REA_DIRECT.format(what=exe if not in_venv else "programma della venv-rea"))
     if low == "install_skill.sh" or REA_TOKEN_RE.search(a[0]):     # anche bash|sh <script> (regola N)
         raise Block(f"{exe}: installer o script del sorgente di rea-video, mai dall'agente (scriverebbe in ~/.claude, "
                     "~/.codex e ~/.local; rea è già nel plugin e gira solo con yt-reverse; regola 9)")
-    if low in ("source", ".") and any(VENV_REA_RE.search(t) for t in args):
+    if low in ("source", ".") and any(VENV_REA_RE.search(t) or venv_rea_path(t, cwd, env) for t in args):
         raise Block(REA_DIRECT.format(what="attivazione della venv-rea"))
+    if low in ("source", ".") and args:
+        computed_rea(args[0], cwd, env, low)
     if low == "yt-reverse":
-        check_yt_reverse(args)
+        check_yt_reverse([expand_vars(t, env) for t in args])   # anche F=--vlm; … $F
         return
     base = low.rstrip("0123456789.")
     if base in INTERP or base in ("pythonw", "py") or low == "osascript":    # anche node -e, perl, ruby, osascript
-        if any(REA_TOKEN_RE.search(t) or venv_rea_path(t, cwd, env) for t in args):
+        if any(REA_TOKEN_RE.search(t) or venv_rea_path(t, cwd, env, expand_glob=not REA_ROOTS) for t in args):
             raise Block(REA_DIRECT.format(what=f"{exe} con rea_video, rea_runner.py o la venv-rea"))
+        if rea_split_name(" ".join(args)):
+            raise Block(REA_DIRECT.format(what=f"{exe} con «rea_video» o la venv-rea scritti a pezzi nel codice"))
+        for t in args:
+            if "/" in t:
+                computed_rea(t, cwd, env, exe)
+        check_rea_code(" ".join(args), exe)
         if any(CAPSULE_RE.search(t) or os.path.basename(t) in REMAKE_SCRIPTS for t in args):
             raise Block(CAPSULE_MSG.format(what=exe))
     if base in ("python", "pythonw", "py"):
         for i, t in enumerate(args):
             if os.path.basename(t) == "reverse.py":        # lib/reverse.py lanciato a mano = yt-reverse
-                check_yt_reverse(args[i + 1:])
+                check_yt_reverse([expand_vars(t, env) for t in args[i + 1:]])
                 break
     if base == "pip" or low in PKG_TOOLS:
         if any(REA_TOKEN_RE.search(t) or VENV_REA_RE.search(t) for t in args):
@@ -856,14 +2035,182 @@ RAW_FETCH_EXEC = re.compile(
     r"|\b(?:ba|z|da|k)?sh\s+-c\s+[\"']?\$\(\s*(?:curl|wget)\b", re.I)
 
 
+def _exe_of(argv):
+    """Il programma di un comando (dopo assegnazioni e wrapper), «» se non si sa."""
+    try:
+        a, _ = core(argv, {})
+    except Block:
+        return ""
+    return os.path.basename(a[0]) if a else ""
+
+
 def analyze(cmd, state, depth=0):
     if RAW_FETCH_EXEC.search(cmd):
         raise Block("script scaricato con curl/wget ed eseguito da una shell: vietato (design §10)")
     tokens = tokenize(cmd)
     for pipe in parse(tokens):
         check_pipeline(pipe)
-        for c in pipe:
-            check_command(c["argv"], c["redir_out"], state, depth)
+        for idx, c in enumerate(pipe):
+            state["piped_out"] = idx < len(pipe) - 1       # l'uscita va al comando dopo (find … | xargs …)
+            state["pipe_rest"] = [_exe_of(x["argv"]) for x in pipe[idx + 1:]]
+            try:
+                check_command(c["argv"], c["redir_out"], state, depth)
+            finally:
+                state["piped_out"] = False
+    # dopo le regole sul comando (i loro messaggi restano quelli): i comandi dentro $(…), `…`, <(…) e >(…), con la
+    # loro uscita che diventa testo del comando (find <data> … in "$(…)"), e i corpi degli here-doc letti da una
+    # shell (bash <<'EOF' … EOF), analizzati come comandi; quelli letti da python/node/perl/ruby controllati per rea
+    if depth < 4:
+        for inner in substitutions(strip_heredocs(cmd.replace("\\\n", " "))):
+            sub = dict(state)
+            sub["subst"] = True
+            analyze(inner, sub, depth + 1)
+        for kind, body in heredocs(cmd):
+            if kind == "shell":
+                sub = dict(state)
+                sub["subst"] = False
+                analyze(body, sub, depth + 1)
+            elif kind == "code":
+                check_rea_code(body, "here-doc letto da un interprete")
+
+
+def outside_single_quotes(text):
+    """Il testo senza le parti tra apici singoli (fuori dalle virgolette doppie, con gli escape della shell)."""
+    out, i, n, dq = [], 0, len(text), False
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        if ch == '"':
+            dq = not dq
+        elif ch == "'" and not dq:
+            j = text.find("'", i + 1)
+            if j < 0:
+                break                         # apice non chiuso: il resto è citato
+            out.append(" ")
+            i = j + 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _balanced_end(text, k):
+    """Indice dopo la parentesi (o graffa) che chiude quella in text[k], saltando apici e virgolette."""
+    open_c = text[k]
+    close_c = ")" if open_c == "(" else "}"
+    depth, j, n, dq = 0, k, len(text), False
+    while j < n:
+        d = text[j]
+        if d == "\\":
+            j += 2
+            continue
+        if d == "'" and not dq:
+            e = text.find("'", j + 1)
+            j = n if e < 0 else e + 1
+            continue
+        if d == '"':
+            dq = not dq
+        elif not dq and d == open_c:
+            depth += 1
+        elif not dq and d == close_c:
+            depth -= 1
+            if depth == 0:
+                return j + 1
+        j += 1
+    return n
+
+
+def code_view(text):
+    """Il testo che la shell valuta come codice: senza le parti tra apici singoli e senza il testo letterale tra
+    virgolette doppie; dentro le virgolette restano $(…), $((…)), ${…} e `…`, che la shell valuta anche lì."""
+    out, i, n, dq = [], 0, len(text), False
+    while i < n:
+        c = text[i]
+        if c == "\\" and i + 1 < n:
+            if not dq:
+                out.append(text[i:i + 2])
+            i += 2
+            continue
+        if c == "'" and not dq:
+            j = text.find("'", i + 1)
+            if j < 0:
+                break
+            out.append(" ")
+            i = j + 1
+            continue
+        if c == '"':
+            dq = not dq
+            out.append(" ")
+            i += 1
+            continue
+        if dq and c == "$" and text[i + 1:i + 2] in ("(", "{"):
+            j = _balanced_end(text, i + 1)
+            inner = text[i:j]
+            if text[i + 1:i + 3] == "((" or text[i + 1] == "{":
+                out.append(" " + inner + " ")             # aritmetica e ${…}: tutto è codice
+            else:
+                out.append(" $(" + code_view(inner[2:-1]) + ") ")   # $(…): un comando, con i suoi apici
+            i = j
+            continue
+        if dq and c == "`":
+            j = text.find("`", i + 1)
+            j = n if j < 0 else j + 1
+            out.append(" " + text[i:j] + " ")
+            i = j
+            continue
+        if not dq:
+            out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def strip_data_heredocs(cmd):
+    """Il comando senza i corpi degli here-doc che non sono codice di shell (dati per cat, tee, git…, codice per
+    python/node): lì NOME= è testo (un brief, un JSON, ENV = dict(os.environ))."""
+    bodies = [b for k, b in heredocs(cmd) if k != "shell" and b]
+    for b in bodies:
+        cmd = cmd.replace("\n" + b + "\n", "\n\n", 1)
+    return cmd
+
+
+def check_env_raw_text(text):
+    """NOME=… di una variabile protetta nel codice di shell di text (fuori dagli apici, anche dentro $(…) e ${…})."""
+    m = PROT_ASSIGN_RE.search(code_view(text))
+    if m:
+        raise Block(f"{m.group(0).strip()}…: assegna {m.group(1)}: {PROTECTED_MSG}")
+
+
+def check_env_raw(cmd, parsed=False, literals=()):
+    """I3 sul testo grezzo (anche dove la tokenizzazione non arriva: $(…) tra virgolette, backtick, $((…)), ${…},
+    here-doc letti da una shell, testo non analizzabile): ${NOME:=…}/${NOME=…} ovunque; NOME=… nel codice di shell;
+    nameref (declare -n) e codice passato a una shell da pipe, <(…), here-doc o eval insieme al nome di una variabile
+    protetta; source/. di <(…), /dev/stdin o /dev/fd/*. Se il comando si è analizzato tutto (parsed), NOME= dentro
+    testo che la shell non esegue non conta: virgolette doppie letterali ("HOME=$HOME", -m "ENV = prod"), here-doc di
+    dati o di codice python, argomenti di un comando qualsiasi (make ENV=dev); le assegnazioni vere le vede l'analisi
+    dei comandi."""
+    m = PROT_DEFAULT_RE.search(cmd)
+    if m:
+        raise Block(f"${{{m.group(1)}:=…}}: assegna {m.group(1)}: {PROTECTED_MSG}")
+    if parsed:
+        view = code_view(strip_data_heredocs(cmd))
+        for t in literals:                                  # make ENV=dev: argomento, non assegnazione
+            view = re.sub(r"(?<!\S)" + re.escape(t) + r"(?!\S)", " ", view, count=1)
+    else:
+        view = outside_single_quotes(cmd)
+    m = PROT_ASSIGN_RE.search(view)
+    if m:
+        raise Block(f"{m.group(0).strip()}…: assegna {m.group(1)}: {PROTECTED_MSG}")
+    if SOURCE_DYN_RE.search(cmd):
+        raise Block("source/. di <(…), /dev/stdin o /dev/fd/*: esegue codice che l'hook non vede e che potrebbe "
+                    "cambiare le variabili protette (regola 9)")
+    fed = strip_data_heredocs(cmd) if parsed else cmd
+    w = PROT_WORD_RE.search(fed)
+    if w and (NAMEREF_RE.search(fed) or FED_CODE_RE.search(fed)):
+        raise Block(f"{w.group(1)} accanto a un nameref (declare -n) o a codice passato a una shell da una pipe, da "
+                    f"<(…), da uno here-doc o da eval: l'hook non vede che cosa ne fa. {PROTECTED_MSG}")
 
 
 def raw_vault_ok(low):
@@ -929,6 +2276,7 @@ def decide(payload):
     cmd = ti.get("command") or ""
     if not cmd.strip():
         return
+    cmd = decode_ansi_c(cmd)          # $'\x76env-rea', $'HOME=…': il guard vede quello che vedrà la shell
     # 5. API a pagamento (sul testo intero: anche URL dentro script python/node o here-doc)
     m = PAID_RE.search(cmd)
     if m and not ALLOW_PAID_RE.match(cmd):
@@ -938,12 +2286,19 @@ def decide(payload):
     if CHATCUT_FETCH_RE.search(cmd):
         raise Block("installer di ChatCut (curl/irm … chatcut): software di terzi installato al volo, mai dall'agente "
                     "(regola 9)")
+    state = {"cwd": cwd, "env": {}, "rea_hits": [], "literals": []}
+    GLOB_USED[0] = 0.0
+    parsed = True
     try:
-        analyze(cmd, {"cwd": cwd, "env": {}})
+        analyze(cmd, state)
     except Block:
         raise
     except Exception:
+        parsed = False
         raw_fallback(cmd)
+    # dopo le regole di sempre (i loro messaggi restano quelli): I3 sul testo grezzo, I2 sullo stato di rea
+    check_env_raw(cmd, parsed, state["literals"])
+    check_rea_paths(cmd, state["rea_hits"])
 
 
 def hook_decision(raw, paths_loader=None):
@@ -1735,6 +3090,349 @@ SELFTEST_CODEX_REA2 = [
     (True, "Bash", "ln -s <DATA>/venv-rea /tmp/vr", HOME),
     (False, "Bash", "<DATA>/shims/yt-reverse summary ~/youtube-studio/cache/research/reverse/x", HOME),
 ]
+# 9 (I3): le variabili protette (home, studio, data dir, configurazione, vault, segreti, ffmpeg, avvio della shell) in
+# ogni forma della shell; poi i comandi documentati che devono passare.
+SELFTEST_ENV3 = [
+    (True, f"HOME=\"{VT}\" yt-reverse survey a.mp4 -o \"{VT}/youtube-studio/cache/research/reverse/x\""),
+    (True, "HOME+=/x yt-reverse status"),
+    (True, "HOME[0]=/x yt-reverse status"),
+    (True, "USERPROFILE=/x yt-reverse status"),
+    (True, "HOMEDRIVE=C: HOMEPATH=/x yt-reverse status"),
+    (True, "BASH_ENV=/tmp/x.sh bash -c 'yt-reverse status'"),
+    (True, "ENV=/tmp/x sh -c 'yt-reverse status'"),
+    (True, "ZDOTDIR=/tmp/z zsh -c 'yt-reverse status'"),
+    (True, "YT_SECRETS=/tmp/s yt-doctor"),
+    (True, "PYTHONPYCACHEPREFIX=/tmp/v yt-reverse status"),
+    (True, "export HOME=/tmp/v; yt-reverse status"),
+    (True, "cd /tmp/v && HOME=$PWD yt-reverse status"),
+    (True, "export HOME"),
+    (True, "export -n HOME"),
+    (True, "declare -gx USERPROFILE=/x"),
+    (True, "typeset HOME=/x"),
+    (True, "local HOME=/x"),
+    (True, "readonly HOME"),
+    (True, "declare -n r=HOME; r=/tmp/v; yt-reverse status"),
+    (True, "declare -n r; r=YT_STUDIO; r=/x"),
+    (True, "V=HOME; export \"$V=/x\""),
+    (True, "export \"$(printf HOME)=/x\""),
+    (True, "env HOME=/tmp/v yt-reverse status"),
+    (True, "env -u YT_VAULT yt-reverse summary x"),
+    (True, "env -uHOME yt-reverse status"),
+    (True, "env --unset=YT_CONFIG yt-doctor"),
+    (True, "env -i yt-reverse status"),
+    (True, "env - yt-reverse status"),
+    (True, "env -S 'HOME=/x yt-reverse status'"),
+    (True, "exec -c yt-reverse status"),
+    (True, "unset YT_VAULT; yt-reverse summary x"),
+    (True, "unset -v HOME"),
+    (True, "unset -f HOME"),
+    (True, "unset \"$(echo HOME)\""),
+    (True, "read YT_STUDIO <<< /tmp/x; export YT_STUDIO; yt-reverse status"),
+    (True, "read -r -a HOME <<< /x"),
+    (True, "read -aHOME <<< /x"),
+    (True, "printf -v YT_STUDIO /tmp/x"),
+    (True, "printf -vHOME %s /x"),
+    (True, "mapfile -t HOME < /tmp/f"),
+    (True, "readarray HOME < /tmp/f"),
+    (True, "getopts ab HOME"),
+    (True, "for HOME in /tmp/v; do yt-reverse status; done"),
+    (True, "select HOME in a b; do break; done"),
+    (True, "for ((HOME=0; HOME<1; HOME++)); do :; done"),
+    (True, "(( HOME = 1 ))"),
+    (True, "let HOME=1"),
+    (True, ": ${HOME:=/tmp/v}"),
+    (True, "echo ${YT_STUDIO=/tmp/x}"),
+    (True, "source <(echo export HOME=/x)"),
+    (True, "source<(echo export YT_STUDIO=/x)"),
+    (True, ".<(printf 'export YT_STUDIO=/x')"),
+    (True, "env -u \"$(echo YT_VAULT)\" yt-reverse summary x"),
+    (True, "env -u $V yt-reverse summary x"),
+    (True, "env --unset=\"$(printf YT_CONFIG)\" yt-doctor"),
+    (True, "read \"$(echo HOME)\" <<< /x"),
+    (True, "read $(echo HOME) <<< /x"),
+    (True, "mapfile -t \"$(echo HOME)\" < /tmp/f"),
+    (True, ". <(printf 'export YT_STUDIO=/x')"),
+    (True, "source /dev/stdin <<< 'export HOME=/x'"),
+    (True, ". /dev/fd/3"),
+    (True, "echo \"$(HOME=/tmp/v yt-reverse status)\""),
+    (True, "echo \"$(export USERPROFILE=/x)\""),
+    (True, "echo `HOME=/x yt-reverse status`"),
+    (True, "eval \"export HOME=/x\""),
+    (True, "V=HOME; eval \"$V=/x\""),
+    (True, "echo 'export HOME=/x; yt-reverse status' | bash"),
+    (True, "bash <(echo 'HOME=/x yt-reverse status')"),
+    (True, "bash <<'EOF'\nHOME=/x yt-reverse status\nEOF"),
+    (True, "fish -c 'set -x HOME /x; yt-reverse status'"),
+    (True, "csh -c 'setenv HOME /x; yt-reverse status'"),
+    (True, "launchctl setenv HOME /x"),
+    (True, "sudo HOME=/x yt-reverse status"),
+    (False, "echo \"$HOME\""),
+    (False, "cd"),
+    (False, "cd ~ && ls"),
+    (False, "ls \"$HOME/youtube-studio\""),
+    (False, "env | grep HOME"),
+    (False, "printenv HOME"),
+    (False, "export -p"),
+    (False, "set -euo pipefail"),
+    (False, "read -r line < /tmp/x"),
+    (False, "while read -r f; do echo \"$f\"; done < /tmp/list.txt"),
+    (False, "read -p \"$PROMPT\" answer"),
+    (False, "env -u FOO yt-doctor"),
+    (False, "NODE_ENV=production node x.js"),
+    (False, "YT_HOME=/x true"),
+    (False, "python3 -c 'import os; print(os.environ[\"HOME\"])'"),
+    (False, "YTPY=\"$(yt-config --get venv_python)\"; export YT_LIB=\"$(yt-config --get plugin_root)/scripts/yt/lib\""),
+    (False, "FF=/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg\nYTPY=\"$(yt-config --get venv_python)\"; "
+            "YT_LIB=\"$(yt-config --get plugin_root)/scripts/yt/lib\"\nDEC=$(\"$YTPY\" -I -c 'import sys; "
+            "sys.path.insert(0, sys.argv[1]); import ytcore; print(ytcore.aac_decoder_policy(sys.argv[2])[\"decoder\"])' "
+            f"\"$YT_LIB\" {W})"),
+]
+# 9 (I2): un percorso dentro venv-rea, rea-home o models/rea (o una cartella che li contiene, con un verbo che copia,
+# archivia, sposta o cancella) blocca tutto, tranne un solo comando semplice ls, du, stat, file, yt-reverse o yt-doctor.
+SELFTEST_REA3 = [
+    (True, f"echo {RD}/venv-rea/bin/python | xargs -I{{}} {{}} x.py"),
+    (True, f"$(printf %s {RD}/venv-rea/bin/python) x.py"),
+    (True, f"\"$(printf %s {RD}/venv-rea/bin/python)\" x.py"),
+    (True, f"cp -R {RD}/venv-rea /tmp/vr && /tmp/vr/bin/python x.py"),
+    (True, f"rsync -a {RD}/venv-rea/ /tmp/vr/"),
+    (True, f"tar czf /tmp/vr.tgz -C {RD} venv-rea"),
+    (True, f"ditto {RD}/venv-rea /tmp/vr"),
+    (True, f"zip -r /tmp/vr.zip {RD}/venv-rea"),
+    (True, f"mv {RD}/rea-home /tmp/rh"),
+    (True, f"PYTHONPATH={RD}/venv-rea/lib/python3.12/site-packages python3 x.py"),
+    (True, f"export PYTHONPATH={RD}/venv-rea/lib/python3.12/site-packages; python3 x.py"),
+    (True, "python3 -c \"__import__('rea'+'_video').cli.main()\""),
+    (True, "python3 -c \"import importlib; importlib.import_module(''.join(['rea', '_video']))\""),
+    (True, "python3 -c \"m='rea'; n='_video'; __import__(m+n)\""),
+    (True, f"cd {RD} && tar cf /tmp/x.tar venv-rea"),
+    (True, f"cd {RD} && cp -R ven?-rea /tmp/x"),
+    (True, f"cd {RD} && cp -R venv-{{rea,x}} /tmp/x"),
+    (True, f"D={RD}; A=venv; B=rea; cp -R \"$D/$A-$B\" /tmp/x"),
+    (True, f"cp -R {RD} /tmp/datacopy"),
+    (True, "tar cf /tmp/d.tar -C ~/.claude/plugins/data youtube-youtube-producer"),
+    (True, "rm -rf ~/.claude/plugins/data"),
+    (True, f"cat {RD}/rea-home/sources.json"),
+    (True, f"cd {RD}/venv-rea"),
+    (True, f"ls {RD}/venv-rea > /tmp/l.txt"),
+    (True, f"ls {RD}/venv-rea; python3 x.py"),
+    (True, f"python3 {RD}/models/re?/x.py"),
+    (True, f"F=--vlm; yt-reverse decompose a.mp4 -o {RS} $F"),
+    (True, f"{RD}/*/bin/python x.py"),
+    (True, "cp -R ~/.claude/* /tmp/x"),
+    (True, "rsync -a ~/.claude/plugins/data/youtube-*/ /tmp/x/"),
+    (False, "cat ~/*/*/zz*"),
+    (False, "cp ~/youtube-studio/work/*/edit/*.wav /tmp/x"),
+    (False, f"ls -la {RD}/venv-rea {RD}/models/rea"),
+    (False, f"du -sh {RD}/venv-rea"),
+    (False, f"stat {RD}/venv-rea/bin/python"),
+    (False, f"file {RD}/venv-rea/bin/python"),
+    (False, "yt-reverse status"),
+    (False, "yt-doctor --json"),
+    (False, "grep -n venv-rea ~/youtube-producer/plugins/youtube/docs/yt/knowledge/14-reverse-engineering.md"),
+    (False, "python3 -c \"print('video area')\""),
+    (False, f"yt-reverse survey ~/youtube-studio/cache/a.mp4 -o {RS} --clip 0-30"),
+    (False, f"yt-reverse decompose ~/youtube-studio/cache/a.mp4 -o {RS} --clip 0-30 --no-stems --workers 2"),
+    (False, f"yt-reverse review {RS} --force"),
+    (False, f"yt-reverse moments {RS}"),
+    (False, f"yt-reverse frames {RS} --every 0.25"),
+    (False, f"yt-reverse videomd {RS} --check"),
+    (False, f"yt-reverse stems {RS}/_clip.mp4 -o {RS}-stems"),
+    (False, "yt-reverse probe ~/youtube-studio/cache/a.mp4 --tags"),
+    (False, "rm -rf ~/youtube-studio/cache/research/reverse/x"),
+    (False, "cp report.md ~"),
+]
+SELFTEST_CODEX_3 = [
+    (True, "Bash", "HOME=/tmp/v <DATA>/shims/yt-reverse status", HOME),
+    (True, "Bash", "env -u YT_VAULT <DATA>/shims/yt-reverse summary x", HOME),
+    (True, "Bash", "read YT_STUDIO <<< /tmp/x; export YT_STUDIO; <DATA>/shims/yt-reverse status", HOME),
+    (True, "Bash", "echo \"$(HOME=/tmp/v <DATA>/shims/yt-reverse status)\"", HOME),
+    (True, "Bash", "echo <DATA>/venv-rea/bin/python | xargs -I{} {} x.py", HOME),
+    (True, "Bash", "cp -R <DATA>/venv-rea /tmp/vr", HOME),
+    (True, "Bash", "PYTHONPATH=<DATA>/venv-rea/lib/python3.12/site-packages python3 x.py", HOME),
+    (False, "Bash", "echo \"$HOME\"", HOME),
+    (False, "Bash", "ls <DATA>/venv-rea", HOME),
+    (False, "Bash", "<DATA>/shims/yt-reverse status", HOME),
+]
+
+# Round 2 (I1–I4): graffe e $'…' prima dei controlli, variabili costruite ($a, bash -c "$c", trap, xargs), forme zsh,
+# aritmetica; find, $(…) e here-doc sullo stato di rea; link e copie della venv-rea; il wheel incluso; poi i comandi
+# che devono passare (NOME= dentro testo, sola lettura dello stato di rea con pipe e 2>/dev/null).
+# <T> = cartella temporanea con data/venv-rea finta, vr (link) e vr2 (copia rinominata); <WHL> = il wheel incluso.
+SELFTEST_R2 = [
+    (True, "FFREPORT=file=/tmp/r.log yt-reverse probe a.mp4"),
+    (True, "export FFREPORT=file=r.log; yt-reverse probe a.mp4"),
+    (True, f"XDG_DATA_HOME=/tmp/x yt-reverse survey a.mp4 -o {RS}"),
+    (True, "export {HOME,ZZ}=/tmp/h; yt-reverse status"),
+    (True, "declare -x {HOME,ZZ}=/tmp/h"),
+    (True, "export HOM{E,}=/tmp/h"),
+    (True, "env {HOME,ZZ}=/tmp/h yt-reverse status"),
+    (True, "env -u{YT_VAULT,ZZ} yt-reverse summary x"),
+    (True, "export $'HOME=/tmp/h'"),
+    (True, "env $'HOME=/tmp/h' yt-reverse status"),
+    (True, "export -- $'HOME'=/tmp/h"),
+    (True, "command export $'HOME=/tmp/h'"),
+    (True, "noglob export $'HOME=/tmp/h'"),
+    (True, "a='HOME=/tmp/h'; export $a"),
+    (True, "a='HOME=/tmp/h'; env $a yt-reverse status"),
+    (True, "c='HOME=/tmp/h yt-reverse status'; bash -c \"$c\""),
+    (True, "c='HOME=/tmp/h yt-reverse status'; sh -c \"$c\""),
+    (True, "trap 'HOME=/tmp/h' DEBUG; yt-reverse status"),
+    (True, "print -v HOME /tmp/h"),
+    (True, ": ${HOME::=/tmp/h}"),
+    (True, "unset -m 'YT_VA*'"),
+    (True, "export {YT_FFPROBE,ZZ}=/tmp/fake/ffprobe; yt-reverse probe a.mp4"),
+    (True, "declare -i n; n='HOME=4'"),
+    (True, "echo \"${x:HOME=3}\""),
+    (True, "echo \"$((HOME=5))\""),
+    (True, "[[ HOME=1 -eq 1 ]]"),
+    (True, "a[HOME=2]=x"),
+    (True, "a=\"HO\"\"ME=/tmp/h\"; env \"$a\" yt-reverse status"),
+    (True, "printf 'HO%sME=/tmp/h' '' | xargs -I{} env {} yt-reverse status"),
+    (True, "bash -c \"$(printf 'HO%sME=/tmp/h yt-reverse status' '')\""),
+    (True, "printf 'HO%sME=/tmp/h printenv HOME' '' | xargs -I{} sh -c {}"),
+    (True, f"ln -s ~/Library/Mobile\\ Documents/com~apple~CloudDocs/x {RS}/stems"),
+    (True, f"ln -s ~/Library/CloudStorage/GoogleDrive-x/My\\ Drive {RS}/survey"),
+    (True, f"ln -s ~/Library/Mob*/x {RS}/stems"),
+    (True, f"ln -s \"$(ls -d ~/x)\" {RS}/stems"),
+    (True, f"python3 -c \"import os; os.symlink('/x', '{RS}/stems')\""),
+    (True, "sandbox-exec -p '(version 1)(allow default)' yt-reverse status"),
+    (True, f"find {RD} -path '*rea_video/cli.py' -exec sed -i '' 's/a/b/' {{}} \;"),
+    (True, f"find {RD} -maxdepth 1 -name '*rea' -exec cp -cR {{}} /tmp/vr2 \;"),
+    (True, f"find {RD} -name '*.json' -maxdepth 2 | cpio -o > /tmp/j.cpio"),
+    (True, f"find {RD}/models -name 'face*.onnx' -exec cp {{}} /tmp/ \;"),
+    (True, f"python3 -m tarfile -c /tmp/m.tar {RD}/models"),
+    (True, f"find {RD} -name sources.json -exec cp {{}} /tmp/s.json \;"),
+    (True, f"find {RD} -maxdepth 1 -name '*rea' -exec ln -s {{}} /tmp/vr \;"),
+    (True, f"rsync -a \"$(find {RD} -maxdepth 1 -name '*rea' | head -1)\" /tmp/x"),
+    (True, f"\"$(find {RD} -path '*rea/bin/python')\" -c 'import sys'"),
+    (True, f"find {RD} -path '*rea/bin/python' | xargs sh -c '\"$0\" -m rea_video --help'"),
+    (True, f"find {RD} -path '*rea/bin/python' -execdir ./python -c 1 \;"),
+    (True, f". \"$(find {RD} -path '*rea/bin/activate')\" && python -c 1"),
+    (True, f"PATH=\"$(find {RD} -type d -path '*rea/bin'):$PATH\" rea-$'\\x76'ideo --help"),
+    (True, f"find {RD} -path '*rea/bin/rea-video' | sed 's/$/ --help/' | sh"),
+    (True, f"cd {RD} && cd \"$(ls | grep 'rea$')\" && ./bin/python -c 1"),
+    (True, "\"$(find /x -name python)\" -I -S -B ~/p/lib/rea_runner.py stems clip -o /tmp/s"),
+    (True, "find ~ -path '*rea/bin/python' -exec sh -c '\"$0\" -c 1' {} \;"),
+    (True, f"A=venv-; A+=rea; \"{RD}/$A/bin/python\" -c 1"),
+    (True, f"A=xenv-rea; \"{RD}/${{A/x/v}}/bin/python\" -c 1"),
+    (True, f"read A <<< venv-rea; \"{RD}/$A/bin/python\" -c 1"),
+    (True, f"printf -v A %s venv-rea; \"{RD}/$A/bin/python\" -c 1"),
+    (True, f"declare A=venv-rea; \"{RD}/$A/bin/python\" -c 1"),
+    (True, f"A=venv-rea bash -c \"\\\"{RD}/\\$A/bin/python\\\" -c 1\""),
+    (True, f"A=venv-rea env -S '{RD}/${{A}}/bin/python -c 1'"),
+    (True, f"A=$(printf '\\x76env-rea'); \"{RD}/$A/bin/python\" -c 1"),
+    (True, f"ls {RD} | grep rea | while read x; do cp -R \"{RD}/$x\" /tmp/; done"),
+    (True, "<T>/vr/bin/python -c 1"),
+    (True, "<T>/vr2/bin/python -c 1"),
+    (True, f"{RD}/{{v..v}}env-rea/bin/python -c 1"),
+    (True, f"{RD}/$'\\x76'env-rea/bin/python -c 1"),
+    (True, f"{RD}/$'\\166env-rea'/bin/python -c 1"),
+    (True, f"bash <<'EOF'\n\"{RD}/ven\"v-rea/bin/python -c 1\nEOF"),
+    (True, f"{RD}/venv/bin/python - <<'EOF'\nimport rea_video\nEOF"),
+    (True, "python3 -c \"__import__('rea'+chr(95)+'vi'+'deo')\""),
+    (True, "python3 -c \"__import__(bytes.fromhex('7265615f766964656f').decode())\""),
+    (True, f"python3 -c \"import os;p='{RD}/ven'+'v-rea/bin/python';os.execv(p,[p])\""),
+    (True, f"perl -e 'exec(\"{RD}/ven\".\"v-rea/bin/python\")'"),
+    (True, "cp <WHL> /tmp/w.zip && unzip -o -d /tmp/rv /tmp/w.zip"),
+    (True, "pip3 install --target /tmp/rv2 --no-deps <WHLDIR>/../*/*.whl"),
+    (True, "find <WHLDIR>/.. -name '*.whl' -exec cp {} /tmp/w.zip \\;"),
+    (False, "find <WHLDIR>/../.. -name '*.md' -exec grep -l rea {} \\;"),
+    (False, "echo \"HOME=$HOME\""),
+    (False, "grep \"^HOME=\" ~/.profile"),
+    (False, "grep -rn \"HOME=\" ~/youtube-studio/work/canale-prova/ep01/notes.md"),
+    (False, "python3 - <<'EOF'\nimport os\nHOME = os.path.expanduser('~')\nprint(HOME)\nEOF"),
+    (False, "python3 - <<'EOF'\nimport os, subprocess\nENV = dict(os.environ)\nsubprocess.run(['ls'], env=ENV)\nEOF"),
+    (False, "cat > brief.md <<'EOF'\n# Brief\nSet ENV = production when exporting\nEOF"),
+    (False, "git commit -m \"fix: ENV = prod\""),
+    (False, "make -C ~/repo ENV=dev"),
+    (False, f"ls {RD}/venv-rea 2>/dev/null"),
+    (False, f"ls {RD}/venv-rea | head"),
+    (False, f"ls -la {RD}/venv-rea/bin && yt-reverse status"),
+    (False, f"du -sh {RD}/* | sort -h"),
+    (False, f"du -sh {RD}/venv-rea {RD}/models/rea 2>/dev/null"),
+    (False, "python3 -c \"print('rea', 'video')\""),
+    (False, "find ~ -name '*.md' -mtime -1 | head"),
+    (False, "find ~/youtube-studio/cache -name '*.json' -exec cat {} \;"),
+    (False, "find ~/youtube-studio -type f -name '*.wav' | xargs -I{} cp {} /tmp/backup/"),
+    (False, "cd \"$HOME/$PROGETTO\" && ls"),
+    (False, "\"$HOME/$STRUMENTO\" --version"),
+    (False, "trap 'rm -f /tmp/x.$$' EXIT; yt-doctor"),
+    (False, "echo $'riga uno\\nriga due'"),
+    (False, "ln -s ~/youtube-studio/work/a/edit/a.wav ~/youtube-studio/work/a/qa/a.wav"),
+    (False, "cat <WHLDIR>/README.md"),
+    (False, "find ~/.claude/plugins/data -maxdepth 2 -name '*.json' | head"),
+    (False, f"find {RD} -maxdepth 1 | sort"),
+    (False, "ln -s ~/youtube-studio/work/ep/edit/*.wav ~/youtube-studio/work/ep/qa/"),
+    (False, "for f in a.wav b.wav; do ln -s \"$f\" ~/youtube-studio/work/ep/qa/; done"),
+    (False, "python3 -c \"import os; os.symlink('a.wav', 'qa/a.wav')\""),
+    (False, "python3 x.py /*/*/*/*/*/*.zz"),
+    (True, "eval \"$(brew shellenv)\""),
+    (True, f"for f in ~/Library/Mobile\\ Documents/x; do ln -s \"$f\" {RS}/stems; done"),
+    (True, f"for f in {RD}/venv-rea; do ln -s \"$f\" /tmp/vr; done"),
+    (True, f"find {RD} -maxdepth 1 | xargs -I{{}} cp -R {{}} /tmp/x"),
+    (False, "ls -la <WHLDIR>"),
+    (False, "FF=/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg\nYTPY=\"$(yt-config --get venv_python)\"; "
+            "YT_LIB=\"$(yt-config --get plugin_root)/scripts/yt/lib\"\nDEC=$(\"$YTPY\" -I -c 'import sys; "
+            "sys.path.insert(0, sys.argv[1]); import ytcore; print(ytcore.aac_decoder_policy(sys.argv[2])[\"decoder\"])' "
+            f"\"$YT_LIB\" {W})"),
+]
+SELFTEST_CODEX_R2 = [
+    (True, "Bash", "export {HOME,ZZ}=/tmp/h; <DATA>/shims/yt-reverse status", HOME),
+    (True, "Bash", "FFREPORT=file=/tmp/r.log <DATA>/shims/yt-reverse probe a.mp4", HOME),
+    (True, "Bash", "find <DATA> -maxdepth 1 -name '*rea' -exec cp -cR {} /tmp/vr2 \;", HOME),
+    (True, "Bash", "\"$(find <DATA> -path '*rea/bin/python')\" -c 1", HOME),
+    (True, "Bash", "<DATA>/$'\\x76'env-rea/bin/python -c 1", HOME),
+    (False, "Bash", "echo \"HOME=$HOME\"", HOME),
+    (False, "Bash", "ls <DATA>/venv-rea | head", HOME),
+]
+
+
+# Round 3 (I1): hard link creati con link, gln, perl/ruby/node, cp -l|-s, install -l, pax -rwl, cpio -pl, rsync
+# --link-dest: come ln, mai da vault, cartelle sincronizzate, originali o stato di rea. Comandi che passano.
+SELFTEST_R3 = [
+    (True, f"link \"{TEST_VAULT}/Archivio/nota.md\" {RS}/report.md"),
+    (True, f"/bin/link \"{TEST_VAULT}/Archivio/nota.md\" {RS}/report.md"),
+    (True, f"gln \"{TEST_VAULT}/Archivio/nota.md\" {RS}/report.md"),
+    (True, f"cd \"{TEST_VAULT}/Archivio\" && link nota.md {RS}/report.md"),
+    (True, f"link ~/Library/Mob*/iCloud*/Documents/*/Archivio/nota.md {RS}/report.md"),
+    (True, f"perl -e 'link \"{TEST_VAULT}/Archivio/nota.md\", \"{RS}/report.md\"'"),
+    (True, f"perl -e 'link(\"{TEST_VAULT}/Archivio/nota.md\", \"{RS}/report.md\")'"),
+    (True, f"perl -e 'symlink \"{TEST_VAULT}/Archivio\", \"{RS}/stems\"'"),
+    (True, f"ruby -e 'File.link(\"{TEST_VAULT}/Archivio/nota.md\", \"{RS}/report.md\")'"),
+    (True, f"ruby -e 'require \"fileutils\"; FileUtils.ln(\"{TEST_VAULT}/Archivio/nota.md\", \"{RS}/report.md\")'"),
+    (True, f"node -e 'require(\"fs\").linkSync(\"{TEST_VAULT}/Archivio/nota.md\", \"{RS}/report.md\")'"),
+    (True, f"python3 -c \"import pathlib; pathlib.Path('{TEST_VAULT}/Archivio/nota.md').link_to('{RS}/report.md')\""),
+    (True, f"cp -l \"{TEST_VAULT}/Archivio/nota.md\" {RS}/report.md"),
+    (True, f"cp -Rl \"{TEST_VAULT}/Archivio\" {RS}/"),
+    (True, f"cp -s \"{TEST_VAULT}/Archivio/nota.md\" {RS}/report.md"),
+    (True, f"install -l h \"{TEST_VAULT}/Archivio/nota.md\" {RS}/report.md"),
+    (True, f"pax -rwl \"{TEST_VAULT}/Archivio\" {RS}"),
+    (True, f"rsync -a --link-dest=\"{TEST_VAULT}/Archivio\" ~/youtube-studio/x/ {RS}/"),
+    (True, f"rsync -a --link-dest \"{TEST_VAULT}/Archivio\" ~/youtube-studio/x/ {RS}/"),
+    (True, f"find ~/youtube-studio -name nota.md | cpio -pdl {RS}"),
+    (True, f"link {RD}/venv-rea/bin/python /tmp/p"),
+    (True, f"link {W}/src/master.mp4 {RS}/_clip.tmp.mp4"),
+    (True, f"yt-reverse decompose {W}/src/a.mp4 -o {RS} --clip 0-8 & (while [ ! -f {RS}/_yt-reverse.json ]; do sleep 0.1; "
+           f"done; link \"{TEST_VAULT}/Archivio/nota.md\" {RS}/report.md); wait %1"),
+    (False, "link ~/youtube-studio/x/a.wav ~/youtube-studio/x/b.wav"),
+    (False, "cp -l ~/youtube-studio/x/a.wav ~/youtube-studio/x/b.wav"),
+    (False, f"cp \"{TEST_VAULT}/Archivio/nota.md\" ~/youtube-studio/x/nota.md"),
+    (False, "cp -R ~/youtube-studio/x ~/youtube-studio/y"),
+    (False, "install -m 644 ~/youtube-studio/x/a.txt ~/youtube-studio/y/a.txt"),
+    (False, "rsync -a --link-dest=~/youtube-studio/x ~/youtube-studio/y/ ~/youtube-studio/z/"),
+    (False, "pax -rw ~/youtube-studio/x ~/youtube-studio/y"),
+    (False, "pax -f ~/youtube-studio/x/a.tar"),
+    (False, "perl -e 'print \"link to docs\\n\"'"),
+    (False, "node -e 'require(\"fs\").linkSync(\"a.txt\", \"b.txt\")'"),
+    (False, "python3 -c \"import os; print(os.readlink('/tmp'))\""),
+    (False, f"yt-reverse decompose {W}/src/a.mp4 -o {RS} --clip 0-8 & wait"),
+]
+SELFTEST_CODEX_R3 = [
+    (True, "Bash", f"link \"{TEST_VAULT}/Archivio/nota.md\" <DATA>/../x/report.md", HOME),
+    (True, "Bash", f"perl -e 'link \"{TEST_VAULT}/Archivio/nota.md\", \"/tmp/report.md\"'", HOME),
+    (True, "Bash", f"cp -l \"{TEST_VAULT}/Archivio/nota.md\" /tmp/report.md", HOME),
+    (False, "Bash", "link /tmp/a.txt /tmp/b.txt", HOME),
+]
 
 
 def _case(want, cmd):
@@ -1895,6 +3593,7 @@ def selftest():
                       + (f"\n        → {p.stderr.strip()[:200]}" if not ok and p.stderr.strip() else ""))
     print("· rea-video (regola 9): vault di prova, studio_dir ~/youtube-studio")
     set_paths(TEST_VAULT, TEST_STUDIO, TEST_ALLOWED)
+    set_rea_roots([os.path.expanduser(RD)])          # come load_paths: la data dir di prova
     for want, cmd in SELFTEST_REA:
         total += 1
         fails += not _case(want, cmd)
@@ -1952,6 +3651,133 @@ def selftest():
                       + (f"\n        → {why[:160]}" if got else ""))
         finally:
             CODEX_PROTECT.clear()
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+    print("· regola 9 (I3): variabili protette in ogni forma della shell, comandi documentati che passano")
+    set_paths(TEST_VAULT, TEST_STUDIO, TEST_ALLOWED)
+    set_rea_roots([os.path.expanduser(RD)])
+    for want, cmd in SELFTEST_ENV3:
+        total += 1
+        fails += not _case(want, cmd)
+    print("· regola 9 (I2): stato di rea solo da yt-reverse; ls, du, stat, file come comando semplice")
+    for want, cmd in SELFTEST_REA3:
+        total += 1
+        fails += not _case(want, cmd)
+    print("· regola 9 (I2, I3) nel thread acceso di Codex")
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = {k: os.environ.get(k) for k in ("GUARD_DATA", "GUARD_CODEX_DIR")}
+        os.environ["GUARD_DATA"] = os.path.join(tmp, "data")
+        os.environ["GUARD_CODEX_DIR"] = os.path.join(tmp, "guard")
+        try:
+            codex_paths(TEST_STUDIO)
+            set_paths(TEST_VAULT, TEST_STUDIO, TEST_ALLOWED)
+            set_rea_roots([os.environ["GUARD_DATA"]])
+            for want, tool, text, cwd in SELFTEST_CODEX_3:
+                total += 1
+                text = text.replace("<DATA>", os.environ["GUARD_DATA"])
+                try:
+                    decide_codex({"tool_name": tool, "tool_input": {"command": text}, "cwd": cwd})
+                    got, why = False, ""
+                except Block as b:
+                    got, why = True, str(b)
+                ok = got == want
+                fails += not ok
+                print(f"{'ok ' if ok else 'ERR'} {'BLOCCA' if got else 'passa '}  {tool:11} {text[:76]!r}"
+                      + (f"\n        → {why[:160]}" if got else ""))
+        finally:
+            CODEX_PROTECT.clear()
+            set_rea_roots([])
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+    print("· round 2 (I1–I4): graffe, $'…', variabili costruite, find/$(…)/here-doc sullo stato di rea, link e copie "
+          "della venv-rea, wheel incluso; comandi che passano")
+    set_paths(TEST_VAULT, TEST_STUDIO, TEST_ALLOWED)
+    with tempfile.TemporaryDirectory() as tmp:
+        fake = os.path.join(tmp, "data", "venv-rea")
+        os.makedirs(os.path.join(fake, "bin"))
+        open(os.path.join(fake, "bin", "python"), "w").close()
+        os.symlink(fake, os.path.join(tmp, "vr"))
+        copy = os.path.join(tmp, "vr2")
+        os.makedirs(os.path.join(copy, "bin"))
+        os.makedirs(os.path.join(copy, "lib", "python3.12", "site-packages", "rea_video"))
+        open(os.path.join(copy, "pyvenv.cfg"), "w").close()
+        open(os.path.join(copy, "bin", "python"), "w").close()
+        set_rea_roots([os.path.expanduser(RD), os.path.join(tmp, "data")])
+        import glob as _glob
+        whls = sorted(_glob.glob(os.path.join(os.environ.get("GUARD_PLUGIN_ROOT") or "/-", "scripts", "yt", "vendor",
+                                              "rea-video", "*.whl")))
+        whl = whls[0] if whls else "/nessun-wheel/rea_video-0.1.0-py3-none-any.whl"
+        for want, cmd in SELFTEST_R2:
+            cmd = cmd.replace("<T>", tmp).replace("<WHLDIR>", os.path.dirname(whl)).replace("<WHL>", whl)
+            total += 1
+            fails += not _case(want, cmd)
+    print("· round 2 nel thread acceso di Codex")
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = {k: os.environ.get(k) for k in ("GUARD_DATA", "GUARD_CODEX_DIR")}
+        os.environ["GUARD_DATA"] = os.path.join(tmp, "data")
+        os.environ["GUARD_CODEX_DIR"] = os.path.join(tmp, "guard")
+        try:
+            codex_paths(TEST_STUDIO)
+            set_paths(TEST_VAULT, TEST_STUDIO, TEST_ALLOWED)
+            set_rea_roots([os.environ["GUARD_DATA"]])
+            for want, tool, text, cwd in SELFTEST_CODEX_R2:
+                total += 1
+                text = text.replace("<DATA>", os.environ["GUARD_DATA"])
+                try:
+                    decide_codex({"tool_name": tool, "tool_input": {"command": text}, "cwd": cwd})
+                    got, why = False, ""
+                except Block as b:
+                    got, why = True, str(b)
+                ok = got == want
+                fails += not ok
+                print(f"{'ok ' if ok else 'ERR'} {'BLOCCA' if got else 'passa '}  {tool:11} {text[:76]!r}"
+                      + (f"\n        → {why[:160]}" if got else ""))
+        finally:
+            CODEX_PROTECT.clear()
+            set_rea_roots([])
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+    print("· round 3 (I1): hard link da link, gln, perl/ruby/node, cp -l|-s, install -l, pax -rwl, cpio -pl, rsync "
+          "--link-dest; comandi che passano")
+    set_paths(TEST_VAULT, TEST_STUDIO, TEST_ALLOWED)
+    set_rea_roots([os.path.expanduser(RD)])
+    for want, cmd in SELFTEST_R3:
+        total += 1
+        fails += not _case(want, cmd)
+    set_rea_roots([])
+    print("· round 3 nel thread acceso di Codex")
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = {k: os.environ.get(k) for k in ("GUARD_DATA", "GUARD_CODEX_DIR")}
+        os.environ["GUARD_DATA"] = os.path.join(tmp, "data")
+        os.environ["GUARD_CODEX_DIR"] = os.path.join(tmp, "guard")
+        try:
+            codex_paths(TEST_STUDIO)
+            set_paths(TEST_VAULT, TEST_STUDIO, TEST_ALLOWED)
+            set_rea_roots([os.environ["GUARD_DATA"]])
+            for want, tool, text, cwd in SELFTEST_CODEX_R3:
+                total += 1
+                text = text.replace("<DATA>", os.environ["GUARD_DATA"])
+                try:
+                    decide_codex({"tool_name": tool, "tool_input": {"command": text}, "cwd": cwd})
+                    got, why = False, ""
+                except Block as b:
+                    got, why = True, str(b)
+                ok = got == want
+                fails += not ok
+                print(f"{'ok ' if ok else 'ERR'} {'BLOCCA' if got else 'passa '}  {tool:11} {text[:76]!r}"
+                      + (f"\n        → {why[:160]}" if got else ""))
+        finally:
+            CODEX_PROTECT.clear()
+            set_rea_roots([])
             for k, v in saved.items():
                 if v is None:
                     os.environ.pop(k, None)

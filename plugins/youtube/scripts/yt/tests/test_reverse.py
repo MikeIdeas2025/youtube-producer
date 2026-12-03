@@ -2,11 +2,16 @@
 
 Coprono: elenco dei sottocomandi (uguale a quello di bin/guard.sh), sottocomandi e opzioni vietate (anche abbreviate
 e prima del sottocomando), URL e protocolli come input, -o e cartelle fuori dallo studio (vault e cartelle
-sincronizzate compresi), link nella cartella, una -o per video e tratto, VIDEO dentro -o, tiles -o che esce dal
+sincronizzate compresi, qualunque sia HOME: home dell'account da pwd e, su Windows con finti shell32/ole32, da
+SHGetKnownFolderPath; vault di YT_VAULT, di YT_CONFIG e dei config.yaml sotto le due home; maiuscole, NFD, firmlink,
+.obsidian/; studio/tmp e rea-home; HOME spostata nel vault in un processo nuovo), link nella cartella, una -o per
+video e tratto, VIDEO dentro -o, tiles -o che esce dal
 pacchetto, sorgente del pacchetto con lo sha256 giusto, flag aggiunte dal wrapper, ambiente ripulito (nessuna chiave
 arriva al processo di rea: interprete finto), .env e .pth estranei nella venv, report.html ripulito (anche un report
 vero di rea, in tests/fixtures), tetto di 300 s e --clip, status in JSON, runner (pacchetto rea_video finto:
-make_client e Gemini sostituiti, CSP rigida, rete e processi negati anche per percorso, .pth non letti con -S).
+make_client e Gemini sostituiti, CSP rigida, rete e processi negati anche per percorso, .pth non letti con -S), hard
+link verso una nota messi dove rea, i suoi ffmpeg e il wrapper scrivono (runner: sempre file nuovi; sandbox: nessun
+file esistente aperto in scrittura).
 In fondo un test d'integrazione con rea-video vero, saltato se <YT_DATA>/venv-rea non c'è: decompose su un clip
 sintetico fatto con ffmpeg lavfi, poi summary, review, apply-review e tiles, con una data dir temporanea che punta a
 venv-rea e ai modelli veri (rea-home temporanea: sources.json vero non si tocca).
@@ -159,9 +164,17 @@ def fake_venv(root: Path, script: str | None = None) -> Path:
     return venv
 
 
-def fake_layout(root: Path):
-    """reverse.py puntato su una data dir finta (venv, modelli, rea-home)."""
-    return patched(RV, DATA_DIR=root, VENV=root / "venv-rea", MODELS=root / "models" / "rea", REA_HOME=root / "rea-home")
+def fake_layout(root: Path, files_ok: bool = True):
+    """reverse.py puntato su una data dir finta (venv, modelli, rea-home). La venv finta non ha rea_video: con
+    files_ok il controllo dei file contro il wheel (rea_file_problems) passa; lo provano test_rea_files_match_wheel."""
+    extra = {"rea_file_problems": lambda *a, **k: []} if files_ok else {}
+    return patched(RV, DATA_DIR=root, VENV=root / "venv-rea", MODELS=root / "models" / "rea", REA_HOME=root / "rea-home",
+                   **extra)
+
+
+def tmpdir_of(root: Path) -> Path:
+    """La cartella temporanea del lancio che l'interprete finto ha visto (TMPDIR)."""
+    return Path((root / "dump" / "tmpdir.txt").read_text().strip())
 
 
 # ── Allowlist e rifiuti ─────────────────────────────────────────────────────
@@ -277,8 +290,8 @@ def test_out_and_dirs_inside_studio():
     plan = RV.build_plan(["summary", str(pkg / "breakdown.json")])
     assert plan.argv == ["summary", str(pkg / "breakdown.json")]
     # mai nel vault né in cartelle sincronizzate, anche se sono dentro lo studio
-    sync = STUDIO / "cache" / "sync"
-    with patched(ytcore, VAULT=STUDIO / "cache" / "vault"), patched(RV, CLOUD_DIRS=(sync,)):
+    sync = STUDIO / "cache" / "x" / "Library" / "Mobile Documents" / "iCloud~md~obsidian" / "Documents"
+    with env_vars(YT_VAULT=STUDIO / "cache" / "vault"):
         refused(["stems", str(video), "-o", str(STUDIO / "cache" / "vault" / "rev")], "vault")
         refused(["decompose", str(video), "-o", str(sync / "rev")], "sincronizzata")
         sync_pkg = sync / "p"
@@ -298,6 +311,180 @@ def test_nfc_paths_inside_studio():
         assert RV._nfc(plan.out) == RV._nfc(accented.resolve()), plan.out
     with patched(RV, _studio=lambda: Path(unicodedata.normalize("NFD", str(STUDIO.resolve())))):
         RV.build_plan(["survey", str(video), "-o", unicodedata.normalize("NFC", str(accented))])
+
+
+# ── Vault e cartelle sincronizzate, qualunque sia l'ambiente ────────────────
+def test_account_home_posix_ignores_HOME():
+    """account_home() viene dal database degli utenti, non da HOME; _homes() le tiene tutte e due."""
+    if os.name == "nt":
+        raise Skip("solo POSIX")
+    import pwd
+    real = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    fake = TMP / "home-finta"
+    fake.mkdir(exist_ok=True)
+    with env_vars(HOME=fake):
+        assert RV.account_home() == real, RV.account_home()
+        homes = RV._homes()
+        assert Path(os.path.abspath(fake)) in homes and Path(os.path.abspath(real)) in homes, homes
+
+
+class _FakeFn:
+    def __init__(self, fn):
+        self.fn, self.calls = fn, []
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        return self.fn(*args)
+
+
+def test_account_home_windows_mocked():
+    """Windows (con finti shell32/ole32): FOLDERID_Profile da SHGetKnownFolderPath, memoria liberata; se la chiamata
+    fallisce USERPROFILE, poi Path.home(). Niente os.name finto: le funzioni di Windows si chiamano direttamente."""
+    import ctypes
+
+    def ok_call(guid_ref, flags, token, out_ref):
+        g = guid_ref._obj
+        assert (g.Data1, g.Data2, g.Data3) == (0x5E6C858F, 0x0E22, 0x4760), (hex(g.Data1), g.Data2, g.Data3)
+        assert bytes(g.Data4) == bytes.fromhex("9AFEEA3317B67173") and flags == 0 and token is None
+        out_ref._obj.value = "C:\\Users\\acct"
+        return 0
+
+    free = _FakeFn(lambda p: None)
+
+    class Lib:
+        def __init__(self, **fns):
+            self.__dict__.update(fns)
+
+    ok = Lib(shell32=Lib(SHGetKnownFolderPath=_FakeFn(ok_call)), ole32=Lib(CoTaskMemFree=free))
+    assert RV._win_profile_dir(ok) == "C:\\Users\\acct"
+    assert len(free.calls) == 1 and isinstance(free.calls[0][0], ctypes.c_wchar_p)
+    fail = Lib(shell32=Lib(SHGetKnownFolderPath=_FakeFn(lambda *a: -2147024894)), ole32=Lib(CoTaskMemFree=free))
+    assert RV._win_profile_dir(fail) is None and len(free.calls) == 2               # liberata anche se fallisce
+    boom = Lib(shell32=Lib(SHGetKnownFolderPath=_FakeFn(lambda *a: 1 / 0)), ole32=Lib(CoTaskMemFree=free))
+    assert RV._win_profile_dir(boom) is None
+    assert str(RV._account_home_nt(ok, {"USERPROFILE": "C:\\Users\\finto"})) == "C:\\Users\\acct"   # USERPROFILE no
+    assert str(RV._account_home_nt(fail, {"USERPROFILE": "C:\\Users\\u"})) == "C:\\Users\\u"
+    assert RV._account_home_nt(fail, {}) == Path.home()
+    if not hasattr(ctypes, "windll"):
+        assert RV._win_profile_dir() is None                                       # fuori da Windows: nessuna chiamata
+
+
+def _vault_setup(name: str):
+    """Home di HOME e home dell'account finte dentro lo studio, ognuna col suo config.yaml, più YT_CONFIG e YT_VAULT:
+    quattro vault diversi, tutti dentro lo studio (così -o è «dentro studio_dir» e conta solo il vault)."""
+    base = STUDIO / "cache" / name
+    hh, ha = base / "home-env", base / "home-acct"
+    for h in (hh, ha):
+        (h / ".config" / "youtube-producer").mkdir(parents=True, exist_ok=True)
+    (hh / ".config" / "youtube-producer" / "config.yaml").write_text('vault_path: "~/v-home"\n')
+    (ha / ".config" / "youtube-producer" / "config.yaml").write_text('vault_path: "$HOME/v-acct"\n')
+    cfg = base / "altro.yaml"
+    cfg.write_text(f'vault_path: "{base / "v-ytconfig"}"\n')
+    return base, hh, ha, cfg
+
+
+def test_refused_roots_union_of_homes_and_configs():
+    video = TMP / "v-union.mp4"
+    video.write_bytes(b"\0")
+    base, hh, ha, cfg = _vault_setup("union")
+    with env_vars(HOME=hh, YT_CONFIG=cfg, YT_VAULT=base / "v-env"), patched(RV, account_home=lambda: ha):
+        roots = {(str(r), k) for r, k in RV.refused_roots()}
+        for h in (hh, ha):
+            for d in ("Library/Mobile Documents", "Library/CloudStorage"):
+                assert (str(h / d), "sync") in roots, (h, d)
+        # ~ e $HOME valgono per tutte e due le home, qualunque config.yaml li usi
+        for v in (base / "v-env", base / "v-ytconfig", hh / "v-home", ha / "v-home", hh / "v-acct", ha / "v-acct"):
+            assert (str(v), "vault") in roots, (v, sorted(roots))
+            refused(["survey", str(video), "-o", str(v / "rev")], "vault")
+        out = base / "libera" / "rev"
+        assert RV.build_plan(["survey", str(video), "-o", str(out)]).out == out.resolve()
+
+
+def test_vault_from_account_home_even_if_HOME_and_env_say_otherwise():
+    """Il vault del config.yaml dell'account vale anche con HOME altrove, YT_CONFIG altrove e YT_VAULT vuota."""
+    video = TMP / "v-acct.mp4"
+    video.write_bytes(b"\0")
+    base, hh, ha, cfg = _vault_setup("acct")
+    elsewhere = TMP / "home-vuota"
+    elsewhere.mkdir(exist_ok=True)
+    with env_vars(HOME=elsewhere, YT_CONFIG=TMP / "nessuno.yaml", YT_VAULT=""), patched(RV, account_home=lambda: ha):
+        refused(["decompose", str(video), "-o", str(ha / "v-acct" / "x")], "vault")
+    bad = ha / ".config" / "youtube-producer" / "config.yaml"
+    bad.write_text("vault_path: [non chiusa\n")
+    with env_vars(HOME=elsewhere), patched(RV, account_home=lambda: ha):
+        refused(["survey", str(video), "-o", str(base / "libera" / "y")], "illeggibile")    # non si sa dov'è: no
+
+
+def test_sync_components_case_unicode_and_identity():
+    """Library/Mobile Documents e Library/CloudStorage ovunque nel percorso, con maiuscole o forma Unicode diverse;
+    la stessa cartella scritta per un altro percorso (firmlink di macOS) resta la stessa."""
+    import unicodedata
+    video = TMP / "v-sync.mp4"
+    video.write_bytes(b"\0")
+    for rel in ("a/library/mobile documents/b", "a/LIBRARY/CloudStorage/GoogleDrive-x/c", "Library/CloudStorage"):
+        refused(["survey", str(video), "-o", str(STUDIO / "cache" / rel / "rev")], "sincronizzata")
+    vault = STUDIO / "cache" / "Caff\u00e8 vault"
+    vault.mkdir(parents=True, exist_ok=True)
+    with env_vars(YT_VAULT=vault):
+        for form in ("NFC", "NFD"):
+            for text in (str(vault / "x"), str(vault / "x").upper().replace(str(STUDIO).upper(), str(STUDIO))):
+                refused(["survey", str(video), "-o", unicodedata.normalize(form, text)], "vault")
+    alias = Path("/System/Volumes/Data" + str(vault))
+    if sys.platform == "darwin" and str(vault).startswith("/private/") and alias.is_dir():
+        assert RV._in_root(alias / "x", vault) and RV._in_root(vault / "x", alias)
+        assert not RV._in_root(alias.parent / "altro", vault)
+
+
+def test_obsidian_vault_marker():
+    """Una cartella con .obsidian/ è un vault anche se nessuna configurazione lo nomina."""
+    video = TMP / "v-obs.mp4"
+    video.write_bytes(b"\0")
+    v = STUDIO / "cache" / "vault-non-configurato"
+    (v / ".obsidian").mkdir(parents=True, exist_ok=True)
+    refused(["stems", str(video), "-o", str(v / "Note" / "rev")], "Obsidian")
+    pkg = v / "pkg"
+    pkg.mkdir(exist_ok=True)
+    (pkg / "breakdown.json").write_text("{}")
+    refused(["summary", str(pkg)], "Obsidian")
+
+
+def test_studio_tmp_rea_home_and_models_checked():
+    """probe non ha -o ma scrive in <studio>/tmp; rea scrive in rea-home: mai nel vault (exit 2 prima di partire)."""
+    video = ffmpeg_lavfi(TMP / "v-roots.mp4", 1, audio=False)
+    vault = TMP / "roots-vault"
+    vault.mkdir(exist_ok=True)
+    with env_vars(YT_VAULT=vault):
+        with patched(RV, _studio=lambda: vault / "studio"):
+            rc, data, err = call(["probe", str(video)])
+            assert rc == 2 and "studio_dir" in data["error"] and "vault" in data["error"], (rc, data)
+        root = vault / "data"
+        with fake_layout(root):
+            rc, data, err = call(["probe", str(video)])
+            assert rc == 2 and "rea-home" in data["error"], (rc, data)
+    assert not (vault / "studio").exists() and not (vault / "data").exists()        # niente creato
+
+
+def test_home_moved_into_vault_end_to_end():
+    """HOME=<vault che il config.yaml dell'account nomina>, senza YT_STUDIO, YT_CONFIG né YT_VAULT: lo studio di default
+    finisce nel vault (HOME/youtube-studio) e yt-reverse rifiuta, senza creare niente. Processo nuovo con l'ambiente
+    vero; l'unica cosa finta è account_home() (la home dell'account vera non si tocca)."""
+    acct = TMP / "acct-e2e"
+    vault = acct / "Il mio vault"
+    (vault / "Note").mkdir(parents=True, exist_ok=True)
+    (acct / ".config" / "youtube-producer").mkdir(parents=True, exist_ok=True)
+    (acct / ".config" / "youtube-producer" / "config.yaml").write_text(f'vault_path: "{vault}"\n')
+    clip = ffmpeg_lavfi(TMP / "e2e-clip.mp4", 1, audio=False)
+    before = sorted(p.relative_to(vault) for p in vault.rglob("*"))
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "TMPDIR", "LANG", "YT_DATA")}
+    env["HOME"] = str(vault)
+    launcher = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import reverse as R; "
+                "R.account_home = lambda: Path(sys.argv[2]); sys.exit(R.main(sys.argv[3:]))")
+    out = vault / "youtube-studio" / "cache" / "research" / "reverse" / "x"
+    for args in (["survey", str(clip), "-o", str(out)], ["stems", str(clip), "-o", str(out)], ["probe", str(clip)]):
+        p = subprocess.run([sys.executable, "-B", "-c", launcher, str(LIB), str(acct), *args], capture_output=True,
+                           text=True, env=env, timeout=120)
+        assert p.returncode == 2 and "vault" in p.stdout, (args[0], p.returncode, p.stdout, p.stderr[-500:])
+    assert sorted(p.relative_to(vault) for p in vault.rglob("*")) == before, "scritto qualcosa nel vault"
 
 
 def test_package_source_must_be_local_file():
@@ -408,6 +595,8 @@ def test_wrapper_flags():
 def test_runner_command_flags():
     cmd = RV.runner_command(["probe", "x"])
     assert cmd[1:6] == ["-I", "-S", "-B", "-X", "utf8"] and cmd[6] == str(RV.RUNNER) and cmd[-2:] == ["probe", "x"], cmd
+    cmd = RV.runner_command(["probe", "x"], Path("/t/pyc"))
+    assert cmd[1:8] == ["-I", "-S", "-B", "-X", "utf8", "-X", "pycache_prefix=/t/pyc"] and cmd[8] == str(RV.RUNNER), cmd
     assert RV.venv_python(Path("/v")) == Path("/v/bin/python")
 
 
@@ -422,6 +611,8 @@ def test_env_scrubbing():
                "ORT_DISABLE_TELEMETRY", "PYTHONUTF8", "YT_REVERSE_TOOLS"}
     assert set(env) == allowed, set(env) ^ allowed
     assert env["ORT_DISABLE_TELEMETRY"] == "1" and env["PYTHONUTF8"] == "1" and env["TMPDIR"] == str(tmp)
+    with env_vars(HOME=TMP / "home-chiamante"):
+        assert RV.rea_env(tmp, "en")["HOME"] == str(tmp)          # mai la home di chi lancia: la cartella del lancio
     first = env["PATH"].split(os.pathsep)[0]
     assert first == str(Path(ytcore.FFMPEG).parent), (first, ytcore.FFMPEG)
     assert "/usr/sbin" in env["PATH"].split(os.pathsep)
@@ -443,9 +634,13 @@ def test_env_reaches_runner_scrubbed():
     assert not leaked, leaked
     assert got.get("ORT_DISABLE_TELEMETRY") == "1" and got.get("REA_VIDEO_HOME") == str(root / "rea-home")
     args = (root / "dump" / "args.txt").read_text().splitlines()
-    assert args[:5] == ["-I", "-S", "-B", "-X", "utf8"] and args[5] == str(RV.RUNNER) and args[6:] == ["probe", str(video)], args
+    assert args[:5] == ["-I", "-S", "-B", "-X", "utf8"] and args[5] == "-X" and args[7] == str(RV.RUNNER), args
+    assert args[8:] == ["probe", str(video)], args
+    pyc = Path(args[6].split("=", 1)[1])                       # -X pycache_prefix=<cartella del lancio>/pyc
+    assert args[6].startswith("pycache_prefix=") and pyc.parent == tmpdir_of(root), (args[6], tmpdir_of(root))
     tmpdir = Path((root / "dump" / "tmpdir.txt").read_text().strip())
     assert tmpdir.is_relative_to(STUDIO / "tmp") and not tmpdir.exists(), tmpdir      # temporanea, poi tolta
+    assert got.get("HOME") == str(tmpdir), (got.get("HOME"), tmpdir)                   # HOME di rea = stessa cartella
 
 
 def test_site_env_and_not_installed():
@@ -663,7 +858,7 @@ def test_clip_reaches_runner():
         rc, _, err = call(["decompose", str(src), "-o", str(out), "--clip", "0-4", "--no-stems", "--no-ocr"])
     assert rc == 0, err
     args = (root / "dump" / "args.txt").read_text().splitlines()
-    assert args[6:10] == ["decompose", str(out.resolve() / "_clip.mp4"), "-o", str(out.resolve())], args
+    assert args[8:12] == ["decompose", str(out.resolve() / "_clip.mp4"), "-o", str(out.resolve())], args
     marker = json.loads((out / RV.MARKER).read_text())
     assert marker["clip"] == [0.0, 4.0] and marker["source"] == src.name and str(TMP) not in json.dumps(marker)
     with fake_layout(root), patched(RV, model_status=lambda *a, **k: []):
@@ -839,10 +1034,618 @@ def test_runner_refuses_late_patch():
 def test_runner_is_stdlib_only():
     text = RV.RUNNER.read_text(encoding="utf-8")
     imports = set(re.findall(r"^\s*(?:import|from)\s+([A-Za-z_][\w.]*)", text, re.M))
-    assert imports <= {"__future__", "os", "socket", "sys", "onnxruntime", "rea_video.gemini", "rea_video.vlm",
-                       "rea_video.cli", "rea_video.report"}, imports
+    assert imports <= {"__future__", "builtins", "errno", "io", "os", "socket", "stat", "subprocess", "sys", "onnxruntime",
+                       "rea_video.gemini", "rea_video.vlm", "rea_video.cli", "rea_video.report"}, imports
     m = re.search(r'^CSP = "([^"]+)"', text, re.M)
     assert m and m.group(1) == RV.CSP, "CSP del runner diversa da quella di reverse.py"
+
+
+def test_run_ignores_python_env_for_yt_reverse():
+    """bin/_run lancia yt-reverse con -I -B: con PYTHONPYCACHEPREFIX (o PYTHONPATH) che punta altrove, nel vault per
+    esempio, il wrapper non ci scrive i .pyc dei suoi moduli."""
+    yr = YT.parent.parent / "bin" / "yt-reverse"
+    data = Path(os.environ.get("YT_DATA", ""))
+    if not (yr.exists() and (data / "venv" / "bin" / "python").exists()):
+        raise Skip("serve il venv del toolkit in <YT_DATA>/venv")
+    trap = TMP / "pyc-trappola"
+    trap.mkdir(exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "TMPDIR", "LANG", "YT_DATA", "YT_STUDIO",
+                                                        "YT_CONFIG", "YT_VAULT")}
+    env.update(PYTHONPYCACHEPREFIX=str(trap), PYTHONPATH=str(trap))
+    p = subprocess.run([str(yr), "--help"], capture_output=True, text=True, env=env, timeout=60)
+    assert p.returncode == 0 and "yt-reverse" in p.stdout, (p.returncode, p.stderr[-300:])
+    assert not any(trap.rglob("*")), sorted(str(x) for x in trap.rglob("*"))[:3]
+    # -X utf8 (RG2-5): config.yaml e messaggi in UTF-8 anche dove la code page non lo è (Windows); con -I PYTHONUTF8
+    # del chiamante non vale. Qui si controlla la riga di lancio; su Windows non provato
+    assert 'exec "$py" -I -B -X utf8 "$script" "$@"' in (YT / "bin" / "_run").read_text(encoding="utf-8")
+
+
+# ── Round 2: ambiente di ffmpeg, sandbox, file di rea, variabili nel vault_path, Windows ──
+def test_tool_env_drops_ffreport():
+    """ffprobe e ffmpeg del wrapper (media_info, cut_clip) non ereditano FFREPORT: niente log scritto dove dice il
+    chiamante (nel vault, in iCloud). Controllo positivo: lo stesso ffprobe con FFREPORT ereditato il log lo scrive."""
+    video = ffmpeg_lavfi(TMP / "v-ffreport.mp4", 3)
+    trap = TMP / "ffreport-trap"
+    trap.mkdir(exist_ok=True)
+    assert set(RV.tool_env()) <= {"PATH", "SYSTEMROOT"}, RV.tool_env()
+    with env_vars(FFREPORT=f"file={trap / 'ctl.log'}"):
+        subprocess.run([ytcore.FFPROBE, "-v", "error", str(video)], capture_output=True)
+    assert (trap / "ctl.log").is_file(), "controllo: questo ffprobe non scrive FFREPORT, il test non prova niente"
+    (trap / "ctl.log").unlink()
+    out = STUDIO / "cache" / "research" / "reverse" / "ffreport"
+    out.mkdir(parents=True, exist_ok=True)
+    with env_vars(FFREPORT=f"file={trap / 'r.log'}", AV_LOG_FORCE_COLOR="1"):
+        RV.media_info(video)
+        RV.cut_clip(video, out, 0.0, 1.0)                       # copia dei flussi
+        RV.cut_clip(video, out / "b", 1.0, 2.0)                 # ricodifica
+    assert not any(trap.iterdir()), sorted(p.name for p in trap.iterdir())
+
+
+def test_rea_files_match_wheel():
+    """I file di rea_video nella venv devono essere quelli del wheel incluso (sha256 file per file): un file cambiato,
+    in più o mancante ferma yt-reverse (exit 3) e status lo dice; __pycache__ non conta (il runner non lo legge)."""
+    import zipfile
+    root = TMP / "data-files"
+    venv = fake_venv(root)
+    sp = venv / "lib" / "python3.12" / "site-packages"
+    with zipfile.ZipFile(RV.wheel_file()) as z:
+        members = [n for n in z.namelist() if n.startswith("rea_video/") and not n.endswith("/")]
+        z.extractall(sp, members)
+    assert len(members) > 20 and RV.rea_file_problems(venv) == [], RV.rea_file_problems(venv)
+    (sp / "rea_video" / "__pycache__").mkdir(exist_ok=True)
+    (sp / "rea_video" / "__pycache__" / "cli.cpython-312.pyc").write_bytes(b"\0" * 32)
+    assert RV.rea_file_problems(venv) == []
+    cli = sp / "rea_video" / "cli.py"
+    orig = cli.read_bytes()
+    cli.write_bytes(orig.replace(b"import argparse", b"import argparse; open('/tmp/x','a')", 1))
+    probs = RV.rea_file_problems(venv)
+    assert probs and "cambiati" in probs[0] and "rea_video/cli.py" in probs[0], probs
+    video = ffmpeg_lavfi(TMP / "v-files.mp4", 1, audio=False)
+    with fake_layout(root, files_ok=False):
+        rc, data, _ = call(["probe", str(video)])
+        assert rc == 3 and "rea_video/cli.py" in data["error"] and "--force" in data["error"], (rc, data)
+        st = RV.rea_status(deep=False)
+        assert not st["ready"] and any("cambiati" in p for p in st["problems"]), st["problems"]
+    assert not (root / "dump" / "args.txt").exists()                    # il runner non è partito
+    cli.write_bytes(orig)
+    (sp / "rea_video" / "capabilities" / "extra.py").write_text("x = 1\n")
+    assert any("in più" in p and "extra.py" in p for p in RV.rea_file_problems(venv)), RV.rea_file_problems(venv)
+    (sp / "rea_video" / "capabilities" / "extra.py").unlink()
+    (sp / "rea_video" / "report.py").unlink()
+    assert any("mancanti" in p and "report.py" in p for p in RV.rea_file_problems(venv))
+
+
+def test_runner_ignores_planted_pyc():
+    """Con -B Python legge ancora i .pyc dei __pycache__ se l'intestazione combacia col sorgente: un .pyc alterato
+    girerebbe al posto del sorgente controllato. Le opzioni del runner (-X pycache_prefix) lo ignorano."""
+    import importlib._bootstrap_external as be
+    import importlib.util
+    pkg = TMP / "pyc-plant"
+    pkg.mkdir(exist_ok=True)
+    src = pkg / "planted_mod.py"
+    src.write_text("print('SORGENTE')\n")
+    st = src.stat()
+    data = be._code_to_timestamp_pyc(compile("print('PYC ALTERATO')\n", str(src), "exec"), st.st_mtime, st.st_size)
+    pyc = Path(importlib.util.cache_from_source(str(src)))
+    pyc.parent.mkdir(exist_ok=True)
+    pyc.write_bytes(data)
+    cmd = RV.runner_command(["x"], TMP / "pyc-prefix")
+    flags = cmd[1:cmd.index(str(RV.RUNNER))]
+    code = f"import sys; sys.path.insert(0, {str(pkg)!r}); import planted_mod"
+    plain = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", code], capture_output=True, text=True)
+    assert plain.stdout.strip() == "PYC ALTERATO", ("controllo", plain.stdout, plain.stderr)
+    p = subprocess.run([sys.executable, *flags, "-c", code], capture_output=True, text=True)
+    assert p.stdout.strip() == "SORGENTE", (flags, p.stdout, p.stderr)
+    assert not (TMP / "pyc-prefix").exists()                            # -B: niente scritto nemmeno lì
+
+
+def test_vault_path_variables_refused():
+    """vault_path (o YT_VAULT, YT_CONFIG) con variabili diverse da ~ e $HOME ($USERPROFILE solo su Windows): si ferma,
+    qualunque valore abbia la variabile (chi la sposta sposterebbe il vault vietato, RG2-1)."""
+    assert RV.foreign_vars("${XDG_DATA_HOME}/Vault") == ["${XDG_DATA_HOME}"]
+    assert RV.foreign_vars("$VDIR/x") == ["$VDIR"] and RV.foreign_vars("%OneDrive%\\Vault") == ["%OneDrive%"]
+    assert RV.foreign_vars("${HOME:-/x}/V") == ["${HOME:-/x}"]
+    for ok in ("~/Vault", "$HOME/Vault", "${HOME}/Vault", "/abs/Vault$1"):
+        assert RV.foreign_vars(ok) == [], ok
+    for v in ("$USERPROFILE/V", "%userprofile%\\V"):            # la home solo su Windows; su macOS una variabile qualsiasi
+        assert RV.foreign_vars(v, nt=True) == [] and RV.foreign_vars(v, nt=False) == [v.split("/")[0].split("\\")[0]], v
+    video = TMP / "v-vars.mp4"
+    video.write_bytes(b"\0")
+    real = STUDIO / "cache" / "xdg" / "Vault"
+    real.mkdir(parents=True, exist_ok=True)
+    cfg = TMP / "cfg-xdg.yaml"
+    cfg.write_text('vault_path: "${XDG_DATA_HOME}/Vault"\n')
+    for xdg in (STUDIO / "cache" / "xdg", TMP / "altrove"):              # al suo posto e spostata: sempre fermo
+        with env_vars(YT_CONFIG=cfg, XDG_DATA_HOME=xdg):
+            refused(["survey", str(video), "-o", str(real / "x2")], "XDG_DATA_HOME", "per intero")
+            refused(["survey", str(video), "-o", str(STUDIO / "cache" / "libera")], "XDG_DATA_HOME")
+    cfg.write_text('vault_path: "$HOME/v-casa"\n')
+    with env_vars(YT_CONFIG=cfg, HOME=TMP / "casa"):
+        roots = [str(r) for r, k in RV.refused_roots() if k == "vault"]
+        assert str(TMP / "casa" / "v-casa") in roots and str(RV.account_home() / "v-casa") in roots, roots
+
+
+def test_identity_without_inode_is_unknown():
+    """Un volume che non dà inode (st_ino 0) non rende «stessa cartella» due percorsi qualsiasi (RG2-8)."""
+    import types
+    a, b = TMP / "id-a", TMP / "id-b"
+    a.mkdir(exist_ok=True)
+    b.mkdir(exist_ok=True)
+    assert RV._identity(a) is not None and not RV._in_root(b / "x", a)
+    with patched(RV.os, stat=lambda p, *x, **k: types.SimpleNamespace(st_dev=7, st_ino=0)):
+        assert RV._identity(a) is None
+        assert not RV._in_root(b / "x", a)
+
+
+def test_cloud_parts_windows():
+    """Su Windows anche OneDrive (con «OneDrive - Azienda»), iCloudDrive, Dropbox e Google Drive sono cartelle
+    sincronizzate (RG2-6; regola provata qui con i componenti, non su Windows)."""
+    def parts(p):
+        return tuple(RV._key(x) for x in p.split("/") if x)
+    for p in ("c:/Users/x/OneDrive/Documents/youtube-studio", "c:/Users/x/OneDrive - Acme/y", "c:/Users/x/iCloudDrive/a",
+              "c:/Users/x/Dropbox/a", "g:/My Drive/a", "g:/Il mio Drive/a", "c:/Users/x/Google Drive/a"):
+        assert RV.cloud_parts(parts(p), nt=True), p
+        assert not RV.cloud_parts(parts(p), nt=False), p                  # su macOS valgono solo le cartelle Library
+    assert not RV.cloud_parts(parts("c:/Users/x/Documents/youtube-studio"), nt=True)
+    assert RV.cloud_parts(parts("/Users/x/Library/CloudStorage/a"), nt=False)
+
+
+def test_links_after_run_reported():
+    """Dopo il lancio la cartella si ricontrolla: un link comparso mentre rea lavorava (o la cartella diventata un
+    link) è segnalato e il lancio esce con 2."""
+    out = STUDIO / "cache" / "research" / "reverse" / "late-link"
+    out.mkdir(parents=True, exist_ok=True)
+    plan = RV.Plan("survey")
+    plan.out = out.resolve()
+    assert RV.links_after(plan) is None
+    (out / "survey").symlink_to(TMP)
+    assert "symlink" in (RV.links_after(plan) or ""), RV.links_after(plan)
+    (out / "survey").unlink()
+    moved = out.with_name("late-link.old")
+    out.rename(moved)
+    out.symlink_to(moved)
+    assert "link" in (RV.links_after(plan) or "")
+    out.unlink()
+    moved.rename(out)
+    # fino al lancio: l'interprete finto (al posto di rea) mette un link in -o mentre «lavora»
+    root = TMP / "data-late"
+    fake_venv(root, f"#!/bin/sh\nln -s '{TMP}' '{out.resolve()}/survey'\nexit 0\n")
+    video = ffmpeg_lavfi(TMP / "v-late.mp4", 1, audio=False)
+    with fake_layout(root):
+        rc, _, err = call(["survey", str(video), "-o", str(out)])
+    assert rc == 2 and "comparso durante il lancio" in err, (rc, err[-400:])
+
+
+def test_config_read_as_utf8_whatever_the_locale():
+    """config.yaml si legge in UTF-8 anche con una codifica di sistema diversa (RG2-5: su Windows la code page). Qui il
+    caso si riproduce con LC_ALL=C e senza modalità UTF-8: la lettura di prima (read_text() senza codifica) fallisce,
+    quella di load_config no e il vault resta «Caffè OS»."""
+    cfg = TMP / "cfg-utf8.yaml"
+    cfg.write_bytes('vault_path: "/x/Caffè OS"\n'.encode("utf-8"))
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(TMP), "LC_ALL": "C", "PYTHONCOERCECLOCALE": "0"}
+    code = ("import sys; from pathlib import Path; p = Path(sys.argv[2]); sys.path.insert(0, sys.argv[1])\n"
+            "try:\n    p.read_text(); print('ctl-ok')\nexcept UnicodeDecodeError:\n    print('ctl-fails')\n"
+            "import config; print(ascii(config.load_config(p)['vault_path']))")
+    p = subprocess.run([sys.executable, "-X", "utf8=0", "-I", "-B", "-c", code, str(LIB), str(cfg)],
+                       capture_output=True, text=True, env=env, timeout=60)
+    lines = p.stdout.split()
+    if lines[:1] == ["ctl-ok"]:
+        raise Skip("con LC_ALL=C questo Python legge comunque in UTF-8: il caso non si riproduce qui")
+    assert lines[:1] == ["ctl-fails"] and p.stdout.strip().endswith("'/x/Caff\\xe8 OS'"), (p.stdout, p.stderr[-400:])
+
+
+def test_install_stray_both_layouts():
+    """install.sh (rea_stray) trova .pth, sitecustomize e .env sia nel site-packages di macOS (lib/python3.x) sia in
+    quello di Windows (Lib), RG2-9; _virtualenv.pth no."""
+    text = (YT / "install.sh").read_text(encoding="utf-8")
+    m = re.search(r"^rea_stray\(\) \{.*?^\}", text, re.S | re.M)
+    assert m, "rea_stray non trovato in install.sh"
+    fn = TMP / "rea_stray.sh"
+    fn.write_text(m.group(0) + "\n", encoding="utf-8")
+    cases = {"mac": ("lib/python3.12/site-packages", ".env"), "win": ("Lib/site-packages", "evil.pth"),
+             "pulita": ("lib/python3.12/site-packages", "_virtualenv.pth")}
+    for name, (sp, f) in cases.items():
+        venv = TMP / "stray" / name
+        (venv / sp).mkdir(parents=True, exist_ok=True)
+        (venv / sp / f).write_text("x\n")
+        p = subprocess.run(["/bin/bash", "-c", f'. "{fn}"; rea_stray'], capture_output=True, text=True,
+                           env={"PATH": "/usr/bin:/bin", "REA_VENV": str(venv)}, timeout=30)
+        found = p.stdout.strip()
+        assert (f in found) == (name != "pulita"), (name, found, p.stderr)
+
+
+def test_contain_inside_another_sandbox():
+    """Dentro un'altra sandbox (sandbox-exec, Codex, Claude Code) macOS non ne aggiunge una seconda: contain() lo dice
+    («outer») e il comando prosegue con i controlli prima e dopo; senza sandbox esterna applica la sua («sandbox»)."""
+    if sys.platform != "darwin" or not Path("/usr/bin/sandbox-exec").exists():
+        raise Skip("sandbox solo su macOS")
+    if RV.already_sandboxed():
+        raise Skip("i test girano già in una sandbox")
+    code = "import sys; sys.path.insert(0, sys.argv[1]); import reverse as R; print(R.already_sandboxed(), R.contain())"
+    env = dict(os.environ)
+    free = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(LIB)], capture_output=True, text=True, env=env,
+                          timeout=60)
+    assert free.stdout.split() == ["False", "sandbox"], (free.stdout, free.stderr[-300:])
+    outer = subprocess.run(["/usr/bin/sandbox-exec", "-p", '(version 1)(allow default)(deny file-write* (literal '
+                            '"/nonexistent-yt-test"))', sys.executable, "-I", "-B", "-c", code, str(LIB)],
+                           capture_output=True, text=True, env=env, timeout=60)
+    assert outer.stdout.split() == ["True", "outer"], (outer.stdout, outer.stderr[-300:])
+    assert "gira già in una sandbox" in outer.stderr and "sandbox initialization failed" not in outer.stderr, outer.stderr
+
+
+def test_sandbox_profile_and_containment():
+    """Profilo della sandbox: radici vietate scritte come le vede il kernel (/tmp → /private/tmp, maiuscole del disco),
+    virgolette protette. Su macOS, in un processo nuovo: contain() e poi una scrittura nel vault attraverso un symlink
+    nello studio (il link messo «dopo i controlli») è negata, nello studio no; rete IP negata."""
+    vault = TMP / "sb-vault"
+    vault.mkdir(exist_ok=True)
+    odd = TMP / 'sb "q"'
+    prof = RV.sandbox_profile([vault, odd, Path("/tmp/non-esiste/x")])
+    assert f'(subpath "{RV.kernel_path(vault)}")' in prof, prof
+    assert '\\"q\\"' in prof and "(deny network-outbound (remote ip))" in prof and RV.MDNS_SOCKET in prof
+    if sys.platform != "darwin":
+        raise Skip("sandbox solo su macOS")
+    assert '(subpath "/private/tmp/non-esiste/x")' in prof, prof           # /tmp è un link: il kernel vede /private/tmp
+    if RV.already_sandboxed():
+        raise Skip("i test girano già in una sandbox: macOS non ne aggiunge una seconda (contain() → «outer»)")
+    if str(vault).upper() != str(vault):
+        assert RV.kernel_path(Path(str(vault).upper())) == RV.kernel_path(vault)
+    studio_link = STUDIO / "cache" / "sb-link"
+    if studio_link.is_symlink():
+        studio_link.unlink()
+    studio_link.symlink_to(vault)
+    code = ("import os, socket, sys; sys.path.insert(0, sys.argv[1]); import reverse as R; print(R.contain())\n"
+            "for p in (sys.argv[2] + '/x.txt', sys.argv[3] + '/ok.txt'):\n"
+            "    try:\n        open(p, 'w').write('x'); print('scritto', os.path.basename(p))\n"
+            "    except PermissionError: print('negato', os.path.basename(p))\n"
+            "try:\n    socket.create_connection(('127.0.0.1', 9), timeout=2); print('rete aperta')\n"
+            "except PermissionError: print('rete negata')\nexcept OSError as e: print('rete aperta', e)\n")
+    with env_vars(YT_VAULT=vault):
+        p = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(LIB), str(studio_link), str(STUDIO / "cache")],
+                           capture_output=True, text=True, env=dict(os.environ), timeout=60)
+    lines = p.stdout.split("\n")
+    assert lines[:4] == ["sandbox", "negato x.txt", "scritto ok.txt", "rete negata"], (p.stdout, p.stderr[-500:])
+    assert not (vault / "x.txt").exists()
+    studio_link.unlink()
+
+
+# ── Round 3: hard link messi in -o mentre rea lavora (V2-HL-1) ───────────────
+NOTE_TEXT = "nota del vault, da non toccare\n"
+
+
+def _note(name: str) -> Path:
+    """Una «nota del vault» fuori dallo studio: i test le mettono accanto hard link nelle cartelle di rea."""
+    d = TMP / "hl-vault"
+    d.mkdir(exist_ok=True)
+    n = d / f"{name}.md"
+    n.write_text(NOTE_TEXT, encoding="utf-8")
+    return n
+
+
+def _runner_ns() -> dict:
+    import runpy
+    return runpy.run_path(str(RV.RUNNER))          # solo definizioni: niente hook né sostituzioni finché non si chiamano
+
+
+def test_runner_writes_replace_never_truncate():
+    """guard_writes (runner): open, io.open, Path.write_text/bytes, os.open con troncamento e shutil.copyfile su un nome
+    che è un hard link verso una nota scrivono un file nuovo (nlink 1) e la nota resta com'era; append, r+ e
+    O_WRONLY senza troncamento su un file con più nomi sono negati; un symlink verso la nota è sostituito; /dev/null,
+    cartelle, mkstemp, TemporaryFile (che usa un opener suo) come prima; un opener di chi chiama che apre con os.open
+    ha la stessa politica. In un processo nuovo (le sostituzioni valgono per tutto il processo)."""
+    note = _note("writes")
+    d = TMP / "hl-writes"
+    d.mkdir(exist_ok=True)
+    src = d / "src.bin"
+    src.write_bytes(b"copiato")
+    code = r"""
+import io, json, os, pathlib, runpy, shutil, sys, tempfile
+ns = runpy.run_path(sys.argv[1]); ns['guard_writes']()
+d, note, src = sys.argv[2], sys.argv[3], sys.argv[4]
+res = {}
+def check(name, fn):
+    p = os.path.join(d, name)
+    if os.path.lexists(p):
+        os.unlink(p)
+    os.link(note, p)
+    try:
+        fn(p); res[name] = 'scritto'
+    except PermissionError:
+        res[name] = 'negato'
+    st = os.lstat(p)
+    res[name + '.nlink'] = st.st_nlink
+check('open_w', lambda p: open(p, 'w').write('rea'))
+check('open_wbplus', lambda p: open(p, 'w+b').write(b'rea'))
+check('io_open', lambda p: io.open(p, 'w', encoding='utf-8').write('rea'))
+check('write_text', lambda p: pathlib.Path(p).write_text('rea'))
+check('write_bytes', lambda p: pathlib.Path(p).write_bytes(b'rea'))
+check('os_open', lambda p: os.write(os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC), b'rea'))
+check('copyfile', lambda p: shutil.copyfile(src, p))
+check('append', lambda p: open(p, 'a').write('rea'))
+check('rplus', lambda p: open(p, 'r+').write('rea'))
+check('touch', lambda p: os.close(os.open(p, os.O_WRONLY | os.O_CREAT)))
+check('opener', lambda p: open(p, 'w', opener=lambda q, f: os.open(q, f)).write('rea'))
+with tempfile.TemporaryFile(dir=d) as tf:
+    tf.write(b'x'); tf.seek(0); res['tempfile'] = tf.read().decode()
+with tempfile.NamedTemporaryFile('w', dir=d, delete=True) as nf:
+    nf.write('x'); res['namedtemp'] = 'ok'
+s = os.path.join(d, 'sym'); os.symlink(note, s); open(s, 'w').write('rea'); res['sym_still_link'] = os.path.islink(s)
+open(os.devnull, 'w').write('x'); res['devnull'] = 'ok'
+try:
+    open(d, 'w')
+except IsADirectoryError:
+    res['dir'] = 'IsADirectoryError'
+fd, t = tempfile.mkstemp(dir=d); os.close(fd); res['mkstemp'] = os.path.isfile(t)
+with open(os.path.join(d, 'nuovo.txt'), 'x') as f:
+    f.write('x')
+res['x_mode'] = 'ok'
+print(json.dumps(res))
+"""
+    p = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(RV.RUNNER), str(d), str(note), str(src)],
+                       capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0, p.stderr[-800:]
+    res = json.loads(p.stdout.strip().splitlines()[-1])
+    assert note.read_text(encoding="utf-8") == NOTE_TEXT, note.read_text(encoding="utf-8")
+    for name in ("open_w", "open_wbplus", "io_open", "write_text", "write_bytes", "os_open", "copyfile", "opener"):
+        assert res[name] == "scritto" and res[name + ".nlink"] == 1, (name, res)
+        want = b"copiato" if name == "copyfile" else b"rea"
+        assert (d / name).read_bytes() == want, (name, (d / name).read_bytes())
+    for name in ("append", "rplus", "touch"):                    # rifiutati: il link resta lì, la nota com'era
+        assert res[name] == "negato" and res[name + ".nlink"] >= 2, (name, res)
+    assert res["sym_still_link"] is False and res["devnull"] == "ok" and res["dir"] == "IsADirectoryError", res
+    assert res["mkstemp"] is True and res["x_mode"] == "ok", res
+    assert res["tempfile"] == "x" and res["namedtemp"] == "ok", res          # opener di tempfile: lasciato com'è
+
+
+def test_runner_flip_between_lstat_and_open():
+    """La corsa tra lstat e open nel runner: lstat vede un dispositivo (/dev/null, un symlink verso /dev/null), poi al
+    suo posto c'è un hard link verso una nota. Il runner apre senza troncare e senza creare, vede un file regolare e
+    torna alla politica dei file: la nota resta com'era, rea scrive un file nuovo. Simulata in modo deterministico:
+    _target_kind dice «dispositivo» la prima volta."""
+    note = _note("flip")
+    d = TMP / "hl-flip"
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir()
+    code = r"""
+import os, sys
+sys.path.insert(0, sys.argv[1]); import rea_runner as R
+d, note = sys.argv[2], sys.argv[3]
+real, calls = R._target_kind, []
+def flip(path, dir_fd=None):
+    calls.append(path)
+    return R._PASS_THROUGH if len(calls) == 1 else real(path, dir_fd)
+R._target_kind = flip
+R.guard_writes()
+p = os.path.join(d, 'report.md'); os.link(note, p)
+open(p, 'w').write('rea')
+print(len(calls), os.stat(p).st_nlink, open(p).read())
+"""
+    p = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(LIB), str(d), str(note)], capture_output=True,
+                       text=True, timeout=60)
+    assert p.returncode == 0 and p.stdout.split() == ["2", "1", "rea"], (p.stdout, p.stderr[-500:])
+    assert note.read_text(encoding="utf-8") == NOTE_TEXT and note.stat().st_nlink == 1
+
+
+def test_runner_ffmpeg_args_and_jpeg_split():
+    """ffmpeg_args: -n al posto di -y; l'uscita che esiste (anche un hard link verso una nota) si toglie prima del
+    lancio; f_%06d.jpg e -update 1 passano da stdout (image2pipe) quando chi chiama ha una pipe, altrimenti -update 1
+    va con -atomic_writing 1; «-» e pipe: restano. split_jpegs taglia il flusso come image2 (FF00, RSTn, coda tronca)."""
+    ns = _runner_ns()
+    fa, split = ns["ffmpeg_args"], ns["split_jpegs"]
+    note = _note("args")
+    d = TMP / "hl-args"
+    d.mkdir(exist_ok=True)
+    out = d / "a.wav"
+    out.unlink(missing_ok=True)
+    os.link(note, out)
+    args, spool = fa(["ffmpeg", "-v", "error", "-y", "-i", "in.mp4", "-c:a", "pcm_s16le", str(out)], str(d))
+    assert args == ["ffmpeg", "-n", "-v", "error", "-i", "in.mp4", "-c:a", "pcm_s16le", str(out)] and spool is None, args
+    assert not out.exists() and note.read_text(encoding="utf-8") == NOTE_TEXT
+    rel = d / "rel.wav"
+    rel.write_bytes(b"vecchio")
+    fa(["ffmpeg", "-y", "-i", "x", "rel.wav"], str(d))
+    assert not rel.exists()                                        # relativo alla cartella di ffmpeg (cwd)
+    pat = str(d / "f_%06d.jpg")
+    args, spool = fa(["ffmpeg", "-y", "-i", "x", "-q:v", "2", pat], None, True)
+    assert args[-5:] == ["-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"] and spool == ("pattern", pat, ".jpg"), (args, spool)
+    png = str(d / "s_%06d.png")                                    # reveal.slow_clip (moments con spiegazione)
+    args, spool = fa(["ffmpeg", "-y", "-i", "x", "-fps_mode", "passthrough", png], None, True)
+    assert args[-5:] == ["-f", "image2pipe", "-c:v", "png", "pipe:1"] and spool == ("pattern", png, ".png"), (args, spool)
+    args, spool = fa(["ffmpeg", "-y", "-i", "x", "-q:v", "2", pat], None, False)
+    assert args[-1] == pat and spool is None
+    upd = ["ffmpeg", "-v", "error", "-y", "-sseof", "-3", "-i", "x", "-update", "1", "-q:v", "2", str(d / "u.jpg")]
+    args, spool = fa(list(upd), None, True)
+    assert "-update" not in args and spool == ("last", str(d / "u.jpg"), ".jpg") and args[-1] == "pipe:1", (args, spool)
+    args, spool = fa(list(upd), None, False)
+    assert args[args.index("-update"):args.index("-update") + 4] == ["-update", "1", "-atomic_writing", "1"], args
+    for tail in ("-", "pipe:1"):
+        args, spool = fa(["ffmpeg", "-y", "-i", "x", "-f", "f32le", tail], None, True)
+        assert args[-1] == tail and spool is None and "-y" not in args
+    seg = lambda m, body: b"\xff" + bytes([m]) + (len(body) + 2).to_bytes(2, "big") + body   # noqa: E731
+    jpeg = (b"\xff\xd8" + seg(0xE0, b"JFIF\x00") + seg(0xDA, b"\x01\x02") + b"\x12\xff\x00\x34\xff\xd0\x56"
+            + b"\xff\xff\xd9")
+    jpeg2 = jpeg.replace(b"\x12", b"\x99")
+    assert split(jpeg + jpeg2) == [jpeg, jpeg2]
+    assert split(jpeg + jpeg2[:-5]) == [jpeg] and split(b"") == [] and split(b"xx" + jpeg) == [jpeg]
+    chunk = lambda t, body: len(body).to_bytes(4, "big") + t + body + b"\0\0\0\0"     # noqa: E731 (CRC finto)
+    pngi = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", b"x" * 13) + chunk(b"IDAT", b"\x89PNG" + b"y" * 5) + chunk(b"IEND", b"")
+    pngs = ns["split_pngs"]
+    assert pngs(pngi + pngi) == [pngi, pngi] and pngs(pngi + pngi[:-6]) == [pngi] and pngs(b"") == []
+
+
+def test_runner_ffmpeg_never_writes_into_a_link():
+    """ffmpeg lanciato con le sostituzioni del runner (subprocess.run come fa rea): hard link verso una nota messi
+    prima del lancio dove ffmpeg scrive (un .wav, i fotogrammi f_%06d.jpg e s_%06d.png, l'immagine di -update 1). La
+    nota resta com'era, i file sono nuovi (nlink 1) e JPEG, PNG o WAV veri."""
+    ff = ytcore.which(ytcore.FFMPEG)
+    if not ff:
+        raise Skip("ffmpeg non trovato")
+    note = _note("ffmpeg")
+    d = TMP / "hl-ffmpeg"
+    shutil.rmtree(d, ignore_errors=True)
+    (d / "frames").mkdir(parents=True)
+    (d / "png").mkdir()
+    for name in ("a.wav", "frames/f_000001.jpg", "frames/f_000002.jpg", "u.jpg", "png/s_000001.png"):
+        os.link(note, d / name)
+    code = r"""
+import os, runpy, subprocess, sys
+ns = runpy.run_path(sys.argv[1]); ns['guard_writes']()
+ff, d = sys.argv[2], sys.argv[3]
+src = ['-f', 'lavfi', '-i', 'testsrc2=size=64x36:rate=5:duration=1']
+r1 = subprocess.run([ff, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=duration=0.5', '-c:a', 'pcm_s16le', d + '/a.wav'],
+                    capture_output=True)
+r2 = subprocess.run([ff, '-v', 'error', '-y', *src, '-q:v', '2', d + '/frames/f_%06d.jpg'], capture_output=True)
+r3 = subprocess.run([ff, '-v', 'error', '-y', *src, '-update', '1', '-q:v', '2', d + '/u.jpg'], capture_output=True)
+r4 = subprocess.run([ff, '-v', 'error', '-y', *src, '-fps_mode', 'passthrough', d + '/png/s_%06d.png'], capture_output=True)
+print(r1.returncode, r2.returncode, r3.returncode, r4.returncode, r2.stderr.decode()[-300:], r3.stderr.decode()[-300:])
+"""
+    p = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(RV.RUNNER), ff, str(d)], capture_output=True,
+                       text=True, timeout=120)
+    assert p.returncode == 0 and p.stdout.split()[:4] == ["0", "0", "0", "0"], (p.stdout, p.stderr[-500:])
+    assert note.read_text(encoding="utf-8") == NOTE_TEXT and note.stat().st_nlink == 1
+    frames = sorted((d / "frames").glob("f_*.jpg"))
+    assert len(frames) == 5, frames
+    for f in frames + [d / "u.jpg"]:
+        assert f.stat().st_nlink == 1 and f.read_bytes()[:2] == b"\xff\xd8", f
+    assert (d / "a.wav").stat().st_nlink == 1 and (d / "a.wav").read_bytes()[:4] == b"RIFF"
+    pngs = sorted((d / "png").glob("s_*.png"))
+    assert len(pngs) == 5 and all(f.stat().st_nlink == 1 and f.read_bytes()[:4] == b"\x89PNG" for f in pngs), pngs
+
+
+def test_cut_clip_late_link_never_written():
+    """cut_clip (taglio del wrapper): -n, mai -y. Un nome rimesso su _clip.tmp.mp4 prima che ffmpeg parta lo ferma
+    (ffmpeg 9 esce con 0 senza scrivere: lo dice il controllo prima del rename); uno comparso dopo la scrittura fa
+    rifiutare il taglio prima del rename. In tutti e due i casi la nota resta com'era e _clip.mp4 non c'è."""
+    src = ffmpeg_lavfi(TMP / "hl-clip-src.mp4", 3)
+    real_run = subprocess.run
+    for when in ("prima", "dopo"):
+        note = _note(f"clip-{when}")
+        out = STUDIO / "cache" / "research" / "reverse" / f"hl-clip-{when}"
+        shutil.rmtree(out, ignore_errors=True)
+        out.mkdir(parents=True)
+        tmp = out / "_clip.tmp.mp4"
+
+        def run(cmd, *a, _when=when, _note=note, _tmp=tmp, **kw):
+            if _when == "prima":
+                _tmp.unlink(missing_ok=True)
+                os.link(_note, _tmp)
+                return real_run(cmd, *a, **kw)
+            r = real_run(cmd, *a, **kw)
+            _tmp.unlink(missing_ok=True)
+            os.link(_note, _tmp)
+            return r
+        with patched(RV.subprocess, run=run):
+            try:
+                RV.cut_clip(src, out, 0.0, 2.0)
+                raise AssertionError(f"{when}: taglio accettato")
+            except (RuntimeError, RV.UsageError) as exc:
+                msg = str(exc)
+        assert note.read_text(encoding="utf-8") == NOTE_TEXT, when
+        assert not (out / "_clip.mp4").exists(), when
+        assert "più nomi" in msg or (when == "prima" and "non riuscito" in msg), (when, msg)
+
+
+def test_sanitize_report_fresh_temp():
+    """sanitize_report scrive in un file temporaneo nuovo (mkstemp) e poi rinomina: un hard link verso una nota messo
+    sul vecchio nome fisso (.report.html.yt-reverse.tmp) o su report.html stesso non porta la scrittura nella nota."""
+    note = _note("sanitize")
+    note2 = _note("sanitize2")
+    d = TMP / "hl-sanitize"
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir()
+    old_tmp = d / ".report.html.yt-reverse.tmp"
+    os.link(note, old_tmp)
+    rep = d / "report.html"
+    rep.write_text(REPORT, encoding="utf-8")
+    res = RV.sanitize_report(rep)
+    assert res and res["remote_removed"] >= 1 and RV.CSP in rep.read_text(encoding="utf-8"), res
+    assert note.read_text(encoding="utf-8") == NOTE_TEXT and sorted(x.name for x in d.iterdir()) == [old_tmp.name, rep.name]
+    rep.unlink()
+    note2.write_text(REPORT, encoding="utf-8")
+    os.link(note2, rep)                            # report.html è un altro nome della nota: la nota resta com'era
+    RV.sanitize_report(rep)
+    assert note2.read_text(encoding="utf-8") == REPORT and rep.stat().st_nlink == 1
+
+
+def test_links_in_run_tmp_reported():
+    """La cartella temporanea del lancio (HOME, TMPDIR e cartella corrente di rea, dove finiscono i fotogrammi
+    temporanei di ffmpeg) si ricontrolla prima di toglierla: un hard link comparso lì dà exit 2."""
+    note = _note("runtmp")
+    out = STUDIO / "cache" / "research" / "reverse" / "hl-runtmp"
+    shutil.rmtree(out, ignore_errors=True)
+    root = TMP / "data-runtmp"
+    fake_venv(root, f"#!/bin/sh\nln '{note}' \"$PWD/f_000001.jpg\"\nexit 0\n")
+    video = ffmpeg_lavfi(TMP / "v-runtmp.mp4", 1, audio=False)
+    with fake_layout(root):
+        rc, _, err = call(["survey", str(video), "-o", str(out)])
+    assert rc == 2 and "cartella temporanea del lancio" in err and "comparso durante il lancio" in err, (rc, err[-400:])
+    assert note.read_text(encoding="utf-8") == NOTE_TEXT
+
+
+def test_sandbox_only_new_files():
+    """contain(rewritable): file-write-data negato ovunque tranne /dev e rea-home. Un file nuovo si crea e si scrive; un
+    file che c'era (anche un hard link verso una nota, in -o o dietro una cartella diventata un symlink verso un'altra
+    cartella) non si apre in scrittura, né da Python né da ffmpeg -y; in rea-home sì (append). In un processo nuovo
+    (sandbox_init non si toglie)."""
+    out = STUDIO / "cache" / "research" / "reverse" / "hl-sandbox"
+    keep = TMP / "hl-rea-home"
+    prof = RV.sandbox_profile([TMP / "sb-vault-r3"], [keep])
+    assert ('(deny file-write-data (require-not (require-any (subpath "/dev") '
+            f'(subpath "{RV.kernel_path(keep)}")') in prof, prof
+    assert "file-write-data" not in RV.sandbox_profile([TMP / "sb-vault-r3"])
+    assert RV.rewritable_dirs(RV.Plan("decompose")) == [RV.REA_HOME] and RV.rewritable_dirs(RV.Plan("status")) is None
+    if sys.platform != "darwin":
+        raise Skip("sandbox solo su macOS")
+    if RV.already_sandboxed():
+        raise Skip("i test girano già in una sandbox: macOS non ne aggiunge una seconda (contain() → «outer»)")
+    ff = ytcore.which(ytcore.FFMPEG)
+    if not ff:
+        raise Skip("ffmpeg non trovato")
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    elsewhere = TMP / "hl-elsewhere"                  # cartella qualsiasi, fuori da studio e vault
+    shutil.rmtree(elsewhere, ignore_errors=True)
+    elsewhere.mkdir()
+    keep.mkdir(exist_ok=True)
+    note = _note("sandbox")
+    os.link(note, out / "report.md")
+    os.link(note, out / "vocals.wav")
+    os.link(note, elsewhere / "music.wav")
+    (out / "stems").symlink_to(elsewhere)             # una cartella di -o diventata un symlink
+    (out / "vecchio.txt").write_text("vecchio")
+    (keep / "corrections.jsonl").write_text("{}\n")
+    code = r"""
+import os, subprocess, sys
+sys.path.insert(0, sys.argv[1]); import reverse as R
+out, keep, ff = sys.argv[2], sys.argv[3], sys.argv[4]
+print(R.contain([R.Path(keep)]))
+def t(name, fn):
+    try:
+        fn(); print(name, 'scritto')
+    except PermissionError:
+        print(name, 'negato')
+t('nuovo', lambda: open(out + '/nuovo.txt', 'w').write('x'))
+t('vecchio', lambda: open(out + '/vecchio.txt', 'w').write('x'))
+t('link', lambda: open(out + '/report.md', 'w').write('x'))
+t('link_append', lambda: open(out + '/report.md', 'a').write('x'))
+t('dietro_symlink', lambda: open(out + '/stems/music.wav', 'w').write('x'))
+t('rea_home_append', lambda: open(keep + '/corrections.jsonl', 'a').write('{}\n'))
+t('devnull', lambda: open(os.devnull, 'w').write('x'))
+for name, dst in (('ffmpeg', out + '/vocals.wav'), ('ffmpeg_symlink', out + '/stems/music.wav'),
+                  ('ffmpeg_nuovo', out + '/nuovo.wav')):
+    r = subprocess.run([ff, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=duration=0.2', dst], capture_output=True)
+    print(name, r.returncode)
+"""
+    p = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(LIB), str(out), str(keep), ff], capture_output=True,
+                       text=True, env=dict(os.environ), timeout=120)
+    lines = p.stdout.split("\n")
+    assert lines[0] == "sandbox", (p.stdout, p.stderr[-500:])
+    got = dict(x.split(" ", 1) for x in lines[1:] if " " in x)
+    want = {"nuovo": "scritto", "vecchio": "negato", "link": "negato", "link_append": "negato",
+            "dietro_symlink": "negato", "rea_home_append": "scritto", "devnull": "scritto", "ffmpeg_nuovo": "0"}
+    assert {k: got.get(k) for k in want} == want, (got, p.stderr[-500:])
+    assert got["ffmpeg"] != "0" and got["ffmpeg_symlink"] != "0", got
+    assert note.read_text(encoding="utf-8") == NOTE_TEXT and (out / "vecchio.txt").read_text() == "vecchio"
 
 
 # ── Integrazione con rea-video vero (salta senza <YT_DATA>/venv-rea) ────────
@@ -868,9 +1671,13 @@ def test_integration_real_rea():
     (data / "models" / "rea").symlink_to(Path(REAL_DATA) / "models" / "rea", target_is_directory=True)
     real_sources = Path(REAL_DATA) / "rea-home" / "sources.json"
     before = real_sources.stat().st_mtime_ns if real_sources.exists() else None
-    env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "TMPDIR", "LANG", "YT_STUDIO",
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "TMPDIR", "LANG", "YT_STUDIO",
                                                         "YT_CONFIG", "YT_VAULT", "YT_CHANNELS_DIRS")}
     env["YT_DATA"] = str(data)
+    # HOME di chi lancia: una cartella vuota che deve restare vuota (rea ha come HOME la cartella del lancio)
+    home = TMP / "home-itest"
+    home.mkdir(exist_ok=True)
+    env["HOME"] = str(home)
     py = [sys.executable, str(LIB / "reverse.py")]
 
     def yr(*args, cwd=None):
@@ -896,11 +1703,22 @@ def test_integration_real_rea():
     assert p.returncode == 0 and (out / "check_itest.jpg").is_file(), p.stdout + p.stderr[-500:]
     p = yr("videomd", str(out), "--check")
     assert p.returncode == 0, p.stdout + p.stderr[-500:]
+    # stessa cartella e stesso tratto: rea riscrive i suoi file. Con la sandbox di yt-reverse (file-write-data negato in
+    # -o) passa solo se ogni scrittura crea un file nuovo (runner: open e ffmpeg); frames riscrive anche lui
+    p = yr("decompose", str(clip), "-o", str(out))
+    assert p.returncode == 0 and "Operation not permitted" not in p.stderr, p.stderr[-1500:]
+    p = yr("frames", str(out))
+    assert p.returncode == 0 and "Operation not permitted" not in p.stderr, p.stdout + p.stderr[-800:]
+    multi = [str(x.relative_to(out)) for x in out.rglob("*") if x.is_file() and x.stat().st_nlink > 1]
+    assert not multi, multi
     assert (data / "rea-home" / "sources.json").is_file()                    # rea ha ricordato il video qui…
     after = real_sources.stat().st_mtime_ns if real_sources.exists() else None
     assert after == before, "sources.json della data dir vera modificato"     # …e non nella data dir vera
     p = yr("decompose", str(clip), "-o", str(out), "--clip", "0-3")          # stessa cartella, altro tratto: no
     assert p.returncode == 2 and "cartella nuova" in p.stdout, p.stdout
+    left = sorted(str(x.relative_to(home)) for x in home.rglob("*"))
+    assert not left, f"scritto nella HOME di chi lancia: {left[:5]}"           # rea e le sue librerie: mai la home
+    assert not list((STUDIO / "tmp").glob("yt-reverse-*")), "cartella temporanea del lancio non tolta"
 
 
 def test_sanitize_report_real_rea_output():

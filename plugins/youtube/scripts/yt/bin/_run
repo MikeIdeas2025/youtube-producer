@@ -89,4 +89,10 @@ if [ ! -x "$py" ]; then
   json_error "Toolkit non installato: manca il venv Python ($py). Esegui $SETUP_CMD (oppure yt-install --yes)."
   exit 3
 fi
+if [ "$mod" = "reverse" ]; then
+  # yt-reverse: -I ignora le variabili PYTHON* del chiamante (PYTHONPATH, PYTHONHOME, PYTHONPYCACHEPREFIX…) e -B non
+  # scrive bytecode: con PYTHONPYCACHEPREFIX nel vault il wrapper ci scriverebbe i .pyc dei suoi moduli. -X utf8: con -I
+  # PYTHONUTF8 non vale; config.yaml, percorsi e messaggi (→, ≈) restano UTF-8 anche con la code page di Windows
+  exec "$py" -I -B -X utf8 "$script" "$@"
+fi
 exec "$py" "$script" "$@"
