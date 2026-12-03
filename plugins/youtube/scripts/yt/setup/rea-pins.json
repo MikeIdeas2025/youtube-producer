@@ -1,0 +1,64 @@
+{
+  "_comment": "Pins of rea-video (yt-reverse), read by install.sh --with-reverse, yt-reverse status and yt-doctor. Paths are relative to scripts/yt. How to bump: vendor/rea-video/README.md.",
+  "rea_video": {
+    "repo": "https://github.com/JuneYaooo/rea-video",
+    "commit": "8fbe4145c2f18c60c03484b3fa7020e956be9e10",
+    "version": "0.1.0",
+    "license": "Apache-2.0"
+  },
+  "wheel": {
+    "path": "vendor/rea-video/rea_video-0.1.0-py3-none-any.whl",
+    "sha256": "ec97d24346d878cae9e5a5ee6499c7188e826e8ba45c408eb985db7bbf25aa61",
+    "bytes": 679801
+  },
+  "python": "3.12",
+  "venv_bytes": 315000000,
+  "requirements": {
+    "darwin-arm64": "setup/rea-requirements-macos-arm64.txt",
+    "windows-x64": "setup/rea-requirements-windows-x64.txt"
+  },
+  "packages": {
+    "numpy": "2.5.5",
+    "onnxruntime": "1.32.0",
+    "opencv-python-headless": "4.14.0.94",
+    "rapidocr-onnxruntime": "1.4.4"
+  },
+  "models": [
+    {
+      "file": "UVR-MDX-NET-Inst_HQ_3.onnx",
+      "role": "stems",
+      "url": "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-MDX-NET-Inst_HQ_3.onnx",
+      "sha256": "317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc",
+      "bytes": 66759214,
+      "use": "stems: voice / music separation",
+      "license": "no licence stated on the release page (UVR GUI code: MIT)"
+    },
+    {
+      "file": "bandit-v2-multi.onnx",
+      "role": "stems",
+      "url": "https://github.com/xuankhanh/MediaDownloader/releases/download/separator-models-v1/bandit-v2-multi.onnx",
+      "sha256": "319b6293f007e27b43026953ef80d88bb000cf52bbc5ffc382683c97445171e4",
+      "bytes": 149188142,
+      "use": "speech / music / effects separation",
+      "license": "CC BY-SA 4.0 (BandIt v2 checkpoint, Zenodo 12701995)"
+    },
+    {
+      "file": "face_detection_yunet_2023mar.onnx",
+      "role": "faces",
+      "url": "https://github.com/opencv/opencv_zoo/raw/f12e12798e8314f7c074a6656816c048dcc95b7a/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
+      "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+      "bytes": 232589,
+      "use": "face detection",
+      "license": "MIT (opencv_zoo)"
+    },
+    {
+      "file": "en_PP-OCRv4_rec_mobile.onnx",
+      "role": "ocr-en",
+      "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/rec/en_PP-OCRv4_rec_mobile.onnx",
+      "sha256": "e8770c967605983d1570cdf5352041dfb68fa0c21664f49f47b155abd3e0e318",
+      "bytes": 7653044,
+      "use": "OCR recogniser for --ocr-lang en",
+      "license": "Apache-2.0 (RapidOCR)"
+    }
+  ]
+}

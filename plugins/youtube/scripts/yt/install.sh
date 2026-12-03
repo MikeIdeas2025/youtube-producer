@@ -7,6 +7,7 @@
 #   install.sh --yes --with-senko    # + diarizzazione Senko (venv ~/.venvs/senko, ~560 MB)
 #   install.sh --yes --with-rembg    # + matting di yt-portrait (venv ~/.venvs/rembg + modello BiRefNet, ~1,3 GB)
 #   install.sh --yes --with-mediapipe  # + espressioni di yt-portrait scan (extra «mediapipe» nel venv + modello, ~200 MB)
+#   install.sh --yes --with-reverse  # + rea-video per yt-reverse (venv <data>/venv-rea + 4 modelli, ~540 MB)
 #
 # Opzioni:
 #   --yes            esegue (senza: solo piano)
@@ -14,6 +15,10 @@
 #   --with-senko     installa Senko se manca          --with-rembg   installa rembg + birefnet-portrait se mancano
 #   --with-mediapipe extra «mediapipe» (mediapipe==1.1.0, Apache-2.0) nel venv del plugin + face_landmarker.task
 #                    (3,8 MB, SHA256 fissato) in <data>/models/mediapipe; una volta installato resta anche nei rilanci
+#   --with-reverse   rea-video (yt-reverse, scomposizione inquadratura per inquadratura): venv <data>/venv-rea con
+#                    Python 3.12 e lock con hash (setup/rea-requirements-macos-arm64.txt), wheel incluso nel plugin
+#                    (vendor/rea-video, SHA256 verificato) e 4 modelli in <data>/models/rea (SHA256 fissati in
+#                    setup/rea-pins.json); una volta installato resta anche nei rilanci
 #   --skip-system    non installa formule Homebrew né modelli: li verifica soltanto (riusa quelli già presenti)
 #   --force          ricrea venv, node_modules e thumbvision anche se aggiornati
 #   --codex          versione per OpenAI Codex: suggerimenti con $youtube:setup e, dopo il setup, i comandi yt-* in
@@ -30,7 +35,8 @@
 #   6. Playwright in <data>/node e Remotion in <data>/remotion con npm ci dai package-lock del plugin
 #      (PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1: Playwright usa Google Chrome di sistema);
 #   7. thumbvision compilato con swiftc in <data>/bin/thumbvision (ripiego: il binario incluso nel plugin);
-#   8. facoltativi Senko, rembg e MediaPipe; 9. marcatore <data>/.setup-ok (commit, data, impronta dei lock) e riepilogo;
+#   8. facoltativi Senko, rembg, MediaPipe e rea-video; 9. marcatore <data>/.setup-ok (commit, data, impronta dei lock) e
+#      riepilogo;
 #   10. solo con --codex: shim dei comandi yt-* in <data>/shims.
 # Non tocca ~/.claude (né ~/.codex) fuori dalla data dir. Rilanciarlo è sicuro: salta ciò che è già a posto.
 set -uo pipefail
@@ -46,8 +52,8 @@ PLUGIN_ROOT="$(cd -P "$YT_HOME/../.." && pwd)"
 # shellcheck source=bin/_paths.sh
 . "$YT_HOME/bin/_paths.sh"
 
-YES=0; DATA_OPT=""; WITH_SENKO=0; WITH_REMBG=0; WITH_MP=0; SKIP_SYSTEM=0; FORCE=0; CODEX=0
-usage() { sed -n '2,35p' "$src" | sed 's/^# \{0,1\}//'; }
+YES=0; DATA_OPT=""; WITH_SENKO=0; WITH_REMBG=0; WITH_MP=0; WITH_REA=0; SKIP_SYSTEM=0; FORCE=0; CODEX=0
+usage() { sed -n '2,/^set -uo pipefail$/p' "$src" | sed '$d' | sed 's/^# \{0,1\}//'; }   # tutta l'intestazione
 while [ $# -gt 0 ]; do
   case "$1" in
     --yes|-y) YES=1 ;;
@@ -56,6 +62,7 @@ while [ $# -gt 0 ]; do
     --with-senko) WITH_SENKO=1 ;;
     --with-rembg) WITH_REMBG=1 ;;
     --with-mediapipe) WITH_MP=1 ;;
+    --with-reverse) WITH_REA=1 ;;
     --skip-system) SKIP_SYSTEM=1 ;;
     --force) FORCE=1 ;;
     --codex) CODEX=1 ;;
@@ -89,6 +96,11 @@ R_SHA="1ba1c8ff5a7bbfadc8d8d13fb11d7be793f91f23d9d466549e37a854f6668f99"; R_SIZE
 MP_EXTRA="mediapipe"; MP_DIST="mediapipe-1.1.0.dist-info"
 MP_URL="https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
 MP_SHA="64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"; MP_SIZE=3758596
+# rea-video (facoltativo, --with-reverse): wheel incluso nel plugin, lock con hash e modelli con SHA256 fissato in
+# setup/rea-pins.json (gli stessi pin che leggono yt-reverse status e yt-doctor; plutil legge il JSON senza Python).
+# Venv separata: rea vuole opencv-python-headless < 5, il venv del toolkit ha opencv-contrib 5 (mediapipe).
+REA_PINS="$YT_HOME/setup/rea-pins.json"
+rea_pin() { plutil -extract "$1" raw -o - "$REA_PINS" 2>/dev/null; }
 FFMPEG_BIN="/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg"
 LOCK_STAMP=".yt-lock-sha256"
 
@@ -368,6 +380,58 @@ else
   status "MediaPipe (espressioni)" optional saltato "non installato: yt-portrait scan usa solo la geometria di Apple Vision (--with-mediapipe, ≈ 200 MB)"
 fi
 
+# rea-video (yt-reverse): venv <data>/venv-rea + modelli in <data>/models/rea (scaricati anche con --skip-system:
+# stanno nella data dir, come il modello di MediaPipe)
+REA_VENV="$DATA/venv-rea"; REA_PY="$REA_VENV/bin/python"; REA_MODELS="$DATA/models/rea"; REA_STAMP="$REA_VENV/.yt-rea-stamp"
+REA_WHEEL_SHA="$(rea_pin wheel.sha256)"; REA_WHEEL="$YT_HOME/$(rea_pin wheel.path)"
+REA_REQ="$YT_HOME/$(rea_pin requirements.darwin-arm64)"; REA_N="$(rea_pin models)"; REA_N="${REA_N:-0}"
+REA_VENV_BYTES="$(rea_pin venv_bytes)"; REA_VER="$(rea_pin rea_video.version)"; REA_COMMIT="$(rea_pin rea_video.commit)"
+rea_stamp_want() { printf 'wheel=%s\npins=%s\nreq=%s\n' "$REA_WHEEL_SHA" "$(sha256 "$REA_PINS")" "$(sha256 "$REA_REQ")"; }
+rea_venv_ok() { [ -x "$REA_PY" ] && [ "$(cat "$REA_STAMP" 2>/dev/null)" = "$(rea_stamp_want)" ]; }
+rea_models_missing() {   # «file|url|sha256|byte» dei modelli assenti o diversi dal pin
+  local i f
+  for ((i = 0; i < REA_N; i++)); do
+    f="$(rea_pin "models.$i.file")"
+    if [ ! -f "$REA_MODELS/$f" ] || [ "$(stat -f %z "$REA_MODELS/$f" 2>/dev/null)" != "$(rea_pin "models.$i.bytes")" ] \
+       || [ "$(sha256 "$REA_MODELS/$f")" != "$(rea_pin "models.$i.sha256")" ]; then
+      printf '%s|%s|%s|%s\n' "$f" "$(rea_pin "models.$i.url")" "$(rea_pin "models.$i.sha256")" "$(rea_pin "models.$i.bytes")"
+    fi
+  done
+}
+rea_ok() { rea_venv_ok && [ -z "$(rea_models_missing)" ]; }
+WANT_REA=0; REA_TODO=0
+if [ "$WITH_REA" = 1 ] || [ -x "$REA_PY" ]; then WANT_REA=1; fi
+if [ "$WANT_REA" = 1 ] && [ -z "$REA_WHEEL_SHA" ]; then
+  status "rea-video (yt-reverse)" optional errore "pin illeggibili ($REA_PINS): reinstalla il plugin"
+elif [ "$WANT_REA" = 1 ]; then
+  REA_MISSING="$(rea_models_missing)"
+  if [ "$FORCE" != 1 ] && rea_venv_ok && [ -z "$REA_MISSING" ]; then
+    status "rea-video (yt-reverse)" optional ok "rea-video $REA_VER @ ${REA_COMMIT:0:7} · $REA_VENV · $REA_N modelli SHA256 ok"
+  else
+    REA_TODO=1; REA_TODO_TXT=""
+    if [ "$FORCE" = 1 ] || ! rea_venv_ok; then
+      plan_bytes "$REA_VENV_BYTES"
+      REA_TODO_TXT="venv $REA_VENV (Python 3.12, lock con hash, ≈ $(mb "$REA_VENV_BYTES"))"
+    fi
+    REA_MB=0; REA_K=0
+    while IFS='|' read -r _f _u _s b; do
+      [ -n "$_f" ] || continue
+      REA_MB=$((REA_MB + b)); REA_K=$((REA_K + 1))
+    done <<EOF
+$REA_MISSING
+EOF
+    if [ "$REA_K" -gt 0 ]; then
+      plan_bytes "$REA_MB"
+      REA_TODO_TXT="${REA_TODO_TXT:+$REA_TODO_TXT + }$REA_K modelli in $REA_MODELS ($(mb "$REA_MB"), SHA256 verificato)"
+    fi
+    status "rea-video (yt-reverse)" optional "da fare" "$REA_TODO_TXT"
+  fi
+else
+  REA_ALL=0
+  for ((i = 0; i < REA_N; i++)); do REA_ALL=$((REA_ALL + $(rea_pin "models.$i.bytes"))); done
+  status "rea-video (yt-reverse)" optional saltato "non installato: yt-reverse non disponibile (--with-reverse, ≈ $(mb $((${REA_VENV_BYTES:-0} + REA_ALL))))"
+fi
+
 if [ "$CODEX" = 1 ]; then
   if /bin/bash "$YT_HOME/bin/codex-shims.sh" --data "$DATA" --check >/dev/null 2>&1; then
     status "comandi yt-* per Codex" should ok "$DATA/shims"
@@ -391,7 +455,7 @@ if [ "$YES" != 1 ]; then
     say "Niente da installare."
   else
     say "Da fare: $PLANNED voci · download e spazio stimati ≈ $(mb "$PLANNED_BYTES")."
-    say "Per procedere: $YT_HOME/install.sh --yes$( [ -n "$DATA_OPT" ] && printf ' --data %q' "$DATA_OPT")$( [ "$WITH_SENKO" = 1 ] && printf ' --with-senko')$( [ "$WITH_REMBG" = 1 ] && printf ' --with-rembg')$( [ "$WITH_MP" = 1 ] && printf ' --with-mediapipe')$( [ "$SKIP_SYSTEM" = 1 ] && printf ' --skip-system')$( [ "$CODEX" = 1 ] && printf ' --codex')"
+    say "Per procedere: $YT_HOME/install.sh --yes$( [ -n "$DATA_OPT" ] && printf ' --data %q' "$DATA_OPT")$( [ "$WITH_SENKO" = 1 ] && printf ' --with-senko')$( [ "$WITH_REMBG" = 1 ] && printf ' --with-rembg')$( [ "$WITH_MP" = 1 ] && printf ' --with-mediapipe')$( [ "$WITH_REA" = 1 ] && printf ' --with-reverse')$( [ "$SKIP_SYSTEM" = 1 ] && printf ' --skip-system')$( [ "$CODEX" = 1 ] && printf ' --codex')"
   fi
   if [ "$MUST_FAIL" = 1 ]; then
     say "Attenzione: ci sono requisiti 'must' mancanti che questo script non installa (vedi sopra)."
@@ -624,6 +688,86 @@ else
   status "MediaPipe (espressioni)" optional saltato "non installato: solo geometria Apple Vision (--with-mediapipe)"
 fi
 
+# rea-video (yt-reverse): venv separata, lock con hash, wheel incluso (SHA256), modelli (SHA256), controlli
+REA_ERR=""
+if [ "$REA_TODO" = 1 ]; then
+  hr
+  say "rea-video $REA_VER: venv $REA_VENV (Python 3.12, lock con hash) + modelli in $REA_MODELS"
+  if [ -z "$UV" ]; then
+    REA_ERR="uv non trovato"
+  elif [ "$(sha256 "$REA_WHEEL")" != "$REA_WHEEL_SHA" ]; then
+    REA_ERR="wheel $REA_WHEEL con SHA256 diverso dal pin: plugin alterato, reinstallalo"
+  fi
+  if [ -z "$REA_ERR" ] && { [ "$FORCE" = 1 ] || ! rea_venv_ok; }; then
+    # venv nuova se --force o se non è Python 3.12. pip sync installa il lock completo e toglie ciò che il lock non
+    # elenca (anche dopo un aggiornamento del pin): niente risoluzione delle dipendenze, opencv-python è tolto apposta
+    # .pth estranei, sitecustomize o usercustomize girerebbero a ogni avvio di quel Python, anche quando uv lo interroga:
+    # una venv così si ricrea da zero, senza mai lanciarla
+    REA_STRAY="$(find "$REA_VENV"/lib/python3*/site-packages -maxdepth 1 \( \( -name '*.pth' ! -name '_virtualenv.pth' \) \
+                 -o -name 'sitecustomize*' -o -name 'usercustomize*' \) 2>/dev/null | head -n 3 | tr '\n' ' ')"
+    if [ -n "$REA_STRAY" ]; then
+      say "  codice di avvio estraneo nella venv (${REA_STRAY% }): la ricreo da zero"
+      rm -rf "$REA_VENV"
+    elif [ "$FORCE" = 1 ] || ! "$REA_PY" -I -S -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))' 2>/dev/null; then
+      rm -rf "$REA_VENV"
+    fi
+    rm -f "$REA_STAMP"
+    if { [ -x "$REA_PY" ] || "$UV" venv -q -p 3.12 "$REA_VENV"; } \
+       && "$UV" pip sync --python "$REA_PY" --require-hashes --compile-bytecode "$REA_REQ" \
+       && "$UV" pip install --python "$REA_PY" --no-deps --compile-bytecode "$REA_WHEEL"; then
+      # di nuovo dopo l'installazione (un pacchetto del lock non ne mette): niente controllo con site attivo se ci sono
+      REA_STRAY="$(find "$REA_VENV"/lib/python3*/site-packages -maxdepth 1 \( \( -name '*.pth' ! -name '_virtualenv.pth' \) \
+                   -o -name 'sitecustomize*' -o -name 'usercustomize*' \) 2>/dev/null | head -n 3 | tr '\n' ' ')"
+      if [ -n "$REA_STRAY" ]; then
+        REA_ERR="codice di avvio estraneo nella venv (${REA_STRAY% }): rilancia con --force --with-reverse"
+      else
+      REA_CHECK="$(env -i HOME="$HOME" PATH=/usr/bin:/bin ORT_DISABLE_TELEMETRY=1 "$REA_PY" -I -B -X utf8 -c '
+import importlib.metadata as m, os, site, sys
+import cv2
+if int(cv2.__version__.split(".")[0]) >= 5:
+    sys.exit(f"cv2 {cv2.__version__}: rea vuole OpenCV < 5")
+for d in ("opencv-python", "opencv-contrib-python"):
+    try:
+        m.version(d)
+    except m.PackageNotFoundError:
+        continue
+    sys.exit(f"{d} installato: sovrascrive il cv2 di opencv-python-headless")
+import rapidocr_onnxruntime  # noqa: F401
+for p in site.getsitepackages():
+    if os.path.exists(os.path.join(p, ".env")):
+        sys.exit(f"file .env in {p}: rea lo caricherebbe, toglilo")
+ort, ocr = m.version("onnxruntime"), m.version("rapidocr-onnxruntime")
+print(f"cv2 {cv2.__version__} · onnxruntime {ort} · rapidocr-onnxruntime {ocr}")
+' 2>&1)"
+      if [ $? -eq 0 ]; then
+        say "  ✓ ${REA_CHECK##*$'\n'}"
+        rea_stamp_want > "$REA_STAMP"
+      else
+        REA_ERR="controllo della venv fallito: ${REA_CHECK##*$'\n'}"
+      fi
+      fi
+    else
+      REA_ERR="installazione nella venv non riuscita (vedi sopra)"
+    fi
+  fi
+  if [ -z "$REA_ERR" ]; then
+    while IFS='|' read -r f url want size; do
+      [ -n "$f" ] || continue
+      download_verified "$url" "$REA_MODELS/$f" "$want" "$size" "$f" || true   # l'esito lo dice il controllo sotto
+    done <<EOF
+$(rea_models_missing)
+EOF
+  fi
+fi
+if [ "$WANT_REA" = 1 ] && [ -z "$REA_ERR" ] && rea_ok; then
+  status "rea-video (yt-reverse)" optional ok "rea-video $REA_VER @ ${REA_COMMIT:0:7} · $REA_VENV · $REA_N modelli SHA256 ok"
+elif [ "$WANT_REA" = 1 ]; then
+  [ -n "$REA_ERR" ] || REA_ERR="$(rea_venv_ok && echo "modelli mancanti o diversi in $REA_MODELS: rilancia (riprende i download)" || echo "venv non allineata ai pin: rilancia con --force --with-reverse")"
+  status "rea-video (yt-reverse)" optional errore "$REA_ERR"
+else
+  status "rea-video (yt-reverse)" optional saltato "non installato: yt-reverse non disponibile (--with-reverse)"
+fi
+
 # ── 9. Marcatore e riepilogo ─────────────────────────────────────────────────
 COMMIT=""
 case "$YT_HOME" in */plugins/cache/*/scripts/yt) COMMIT="$(basename "$(dirname "$(dirname "$YT_HOME")")")" ;; esac
@@ -646,6 +790,7 @@ else
     printf 'senko=%s\n' "$(senko_ok && echo si || echo no)"
     printf 'rembg=%s\n' "$(rembg_ok && echo si || echo no)"
     printf 'mediapipe=%s\n' "$(mp_ok && echo si || echo no)"
+    printf 'reverse=%s\n' "$( [ "$WANT_REA" = 1 ] && [ -z "$REA_ERR" ] && rea_ok && echo si || echo no)"
   } > "$DATA/.setup-ok.tmp" && mv -f "$DATA/.setup-ok.tmp" "$DATA/.setup-ok"
   if [ "$CODEX" = 1 ]; then
     case "$YT_HOME" in */plugins/cache/*/scripts/yt) VLABEL="versione" ;; *) VLABEL="commit" ;; esac
@@ -670,7 +815,7 @@ if [ "$CODEX" = 1 ]; then
 fi
 say "Spazio occupato:"
 TOTAL_K=0
-for p in "$DATA/venv" "$DATA/node" "$DATA/remotion" "$DATA/bin" "$DATA/models" "$MODELS_DIR" "$SENKO_VENV" "$REMBG_VENV"; do
+for p in "$DATA/venv" "$DATA/venv-rea" "$DATA/node" "$DATA/remotion" "$DATA/bin" "$DATA/models" "$MODELS_DIR" "$SENKO_VENV" "$REMBG_VENV"; do
   [ -e "$p" ] || continue
   k="$(du -sk "$p/" 2>/dev/null | cut -f1)"; k="${k:-0}"   # «/» finale: segue un symlink (es. ~/.whisper-models)
   TOTAL_K=$((TOTAL_K + k))

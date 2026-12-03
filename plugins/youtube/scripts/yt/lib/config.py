@@ -102,7 +102,8 @@ SETUP_MARKER_NAME = ".setup-ok"
 LOCK_STAMP = ".yt-lock-sha256"
 # File che, se cambiano, richiedono di rilanciare il setup (stessa lista di install.sh e session-hint.sh).
 FINGERPRINT_FILES = ("install.sh", "pyproject.toml", "uv.lock", "node/package-lock.json",
-                     "remotion/package-lock.json", "swift/thumbvision.swift")
+                     "remotion/package-lock.json", "swift/thumbvision.swift", "setup/rea-pins.json",
+                     "setup/rea-requirements-macos-arm64.txt")
 
 
 class ConfigError(Exception):

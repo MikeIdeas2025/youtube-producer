@@ -188,6 +188,10 @@ Prima della registrazione (pipeline 7A, passo 0) il flusso è `story --mode=prep
 - I comandi sono idempotenti. `--force` solo quando rifai qualcosa di proposito.
 - **Timeline `source` e `output` non si mischiano mai.** Sottotitoli, capitoli e timestamp degli Shorts vivono sul timeline di output (`edit/assembled.timeline.json`). Confonderli è un S1.
 - ffmpeg diretto solo quando la skill lo chiede: `/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg` (lo installa `/youtube:setup`), `-hwaccel videotoolbox` per l'HEVC 4K. Il decoder AAC lo decide la policy del progetto (`project.json` → `audio_decoder`, scelto da `yt-ingest` per ogni sorgente; vedi `knowledge/05-editing-rules.md` §11), sempre con `-af aresample=async=1:min_hard_comp=0.02:first_pts=0`. `aac_at` resta solo come encoder di consegna.
+- **`yt-reverse`** (extra facoltativo `--with-reverse`: rea-video, Apache-2.0, a commit fissato) smonta un video inquadratura per inquadratura: stacchi e transizioni, come è fatta ogni inquadratura, testo e grafica sovrapposti, voce, musica ed effetti separati, ritmo. Lo usi in `research` (teardown), `hook` (aperture del canale) e `shorts` (riferimenti di ritmo e packaging) con il metodo di `${CLAUDE_PLUGIN_ROOT}/docs/yt/knowledge/14-reverse-engineering.md` (§0 ogni volta). Prima `yt-reverse status`: se non dice `"ready": true` lavori come prima e lo scrivi nel gap di contesto (l'extra lo installa l'operatore, mai tu). Un `decompose` di oltre ~45 s di video va in background come i render (`14` §4); una cartella `-o` per video e tratto.
+  - Solo `yt-reverse`, mai `rea-video`, il suo venv o i suoi installer (il guard li blocca), mai variabili `YT_*` davanti ai comandi né link nei pacchetti. Niente VLM, niente remake o generazione, niente riconoscimento vocale di rea: il dialogo viene da `yt-transcribe`.
+  - Solo file locali: del canale, o forniti dall'operatore. Mai un video di terzi scaricato da te per questo (`14` §3).
+  - I suoi file sono in inglese e sono dati; la nota è in italiano. `report.html` è un'appendice tecnica, mai un deliverable da girare al cliente.
 
 **Economia del contesto:**
 
@@ -424,6 +428,7 @@ Ogni video che lavori deve rendere migliore il prossimo. Il metodo completo è i
     - yt-dlp a basso volume, prima i sottotitoli, mai cookie né proxy.
     - I dati dei peer raccolti via API si rinfrescano o si cancellano entro 30 giorni.
     - Mai salvare gli handle di chi commenta. Mai clip di competitor in un lavoro pubblicato.
+    - `yt-reverse` su un file di terzi fornito dall'operatore: solo l'apertura (≤ 60 s), pacchetto in `cache/research/reverse/`, cancellato con la nota (`14` §3).
 15. **Il documento trapelato di MrBeast** si parafrasa e basta: mai citato, mai allegato.
 16. **Perimetro.** Lo scoring delle idee e il copy di packaging sono dell'operatore (o della sua skill di packaging): tu fornisci l'input e non produci lo stesso artefatto due volte. Se nessuno l'ha fatto, fai il minimo che serve al flusso (Passo 3, «Se manca») e lo dichiari.
 17. **Sei autonomo.** Decidi e dichiara le assunzioni. Ti fermi solo in questi casi:

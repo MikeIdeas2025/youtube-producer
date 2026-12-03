@@ -26,6 +26,10 @@ YT_HOME="$(cd -P "$(dirname "$src")/.." && pwd)"
 # shellcheck source=_paths.sh
 . "$YT_HOME/bin/_paths.sh"
 
+# Telemetria di onnxruntime spenta per ogni comando (rembg, rea-video di yt-reverse): le build PyPI per macOS hanno un
+# client 1DS verso mobile.events.data.microsoft.com che si ferma solo con questa variabile.
+export ORT_DISABLE_TELEMETRY=1
+
 data="$(yt_data_dir)"
 if [ -n "$data" ]; then
   export YT_DATA="$data"

@@ -31,6 +31,7 @@ Corpo in inglese (metodo), deliverable sempre in italiano. Ogni fatto di piattaf
 | `11-compliance-safety.md` | ToS e policy sviluppatori YouTube, guardrail di yt-dlp, diritti d'immagine (art. 96–97), GDPR, consenso per profilo, lavoro per clienti, trappole di licenza, telemetria, policy sui servizi a pagamento, prompt injection, copertura del guard, regole sui deliverable |
 | `12-qa-gates.md` | Gate per ogni deliverable (montaggio, Shorts, thumbnail, hook, capitoli, note), il critic, i limiti dei cicli, i brief di G1/G2, la checklist di G3, il gate dell'apprendimento (§11) |
 | `13-learning-loop.md` | Ciclo di apprendimento: Tier A automatico e locale (priori per canale, lezioni, glossario appreso, soglie solo più severe, playbook), Tier B facoltativo e revisionato (proposte → PR su `learn/…`), regole dure non apprendibili, piccoli campioni ed esplorazione, thumbnail, privacy, come si torna indietro |
+| `14-reverse-engineering.md` | Smontaggio di un video inquadratura per inquadratura con `yt-reverse` (rea-video, extra facoltativo): regole, quando usarlo, file propri e di terzi, flusso (survey, decompose, revisione a vista, apply-review, moments), tipi di immagine e casi da non confondere, materiale reale, suono, testo a schermo, nota in italiano, limiti. Adattato da rea-video (Apache-2.0) con la nota delle modifiche |
 
 ## Profili canale — `channels/`
 
@@ -63,9 +64,10 @@ La ricerca da cui nasce il plugin è riassunta nel knowledge pack, che è la ver
 
 ## Terze parti — `vendor/`
 
-- `NOTICE.md`: attribuzioni e obblighi di licenza. Distingue cosa è installato (HyperFrames, /watch, Senko, auto-editor), cosa è copiato (video-use), cosa è solo un'idea riscritta (repo senza licenza, AGPL, documento MrBeast trapelato), modelli, font e dati.
+- `NOTICE.md`: attribuzioni e obblighi di licenza. Distingue cosa è installato (HyperFrames, /watch, Senko, auto-editor), cosa è copiato (video-use, la wheel di rea-video), cosa è solo un'idea riscritta (repo senza licenza, AGPL, documento MrBeast trapelato), modelli, font e dati.
 - `REMOTION_LICENSE_NOTE.md`: regola d'uso di Remotion (solo canali propri o personali, entro 3 persone collaboratori inclusi; clienti con file finiti o HyperFrames).
 - `video_use_NOTICE.md`: dettaglio del codice video-use copiato nel toolkit: SHA fissato, hash dei file, modifiche locali, come aggiornarlo.
+- rea-video: il dettaglio della copia (commit, impronta, come si ricostruisce) è nel `README.md` di `scripts/yt/vendor/rea-video/`; i crediti, con le licenze dei modelli che scarica l'extra, in `THIRD_PARTY_NOTICES.md` nella radice della repo (solo nella repo; in una copia installata vedi `vendor/NOTICE.md`).
 
 ## Altri file del sistema (percorsi relativi alla radice del plugin)
 

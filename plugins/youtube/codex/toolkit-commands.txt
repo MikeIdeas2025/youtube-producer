@@ -23,6 +23,7 @@ yt-postcorrect
 yt-remotion
 yt-reporting-setup
 yt-research
+yt-reverse
 yt-speakers
 yt-thumb-learn
 yt-thumb-qa

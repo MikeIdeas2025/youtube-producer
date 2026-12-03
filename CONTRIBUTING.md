@@ -1,15 +1,16 @@
 # Contribuire a YouTube Producer
 
-La repo è privata e la usano le persone invitate come collaboratori. Ogni commit su `main` arriva a tutti con il prossimo aggiornamento del plugin (README, «Aggiornare»): per questo su `main` si entra solo con una pull request.
+La repo è pubblica: chiunque può leggerla, installare il plugin e proporre modifiche. Scrivono sulla repo solo le persone invitate come collaboratori; chi non lo è lavora su un fork e apre la pull request da lì. Ogni commit su `main` arriva a tutti con il prossimo aggiornamento del plugin (README, «Aggiornare»): per questo su `main` si entra solo con una pull request.
 
-**Non fare mai `git push` su `main`.** Su una repo privata di un account personale i collaboratori hanno sempre il permesso di scrittura, e la protezione del branch richiede un piano GitHub a pagamento: se manca, GitHub non ti ferma. La regola la teniamo noi: lavora sempre su un branch e apri una PR (sotto). Se per sbaglio hai fatto push su `main`, avvisa subito il proprietario della repo.
+**Non fare mai `git push` su `main`.** Su una repo di un account personale i collaboratori hanno sempre il permesso di scrittura, e se `main` non è protetto GitHub non ti ferma: la regola la teniamo noi. Lavora sempre su un branch e apri una PR (sotto). Se per sbaglio hai fatto push su `main`, avvisa subito il proprietario della repo.
 
 ## Flusso: branch e pull request
 
-1. Clona la repo (servono `gh auth login` e `gh auth setup-git`):
+1. Clona la repo. Per clonarla non servono credenziali; per fare push del branch e aprire la PR servono `gh auth login` e `gh auth setup-git`:
    ```bash
-   gh repo clone MikeIdeas2025/youtube-producer ~/youtube-producer && cd ~/youtube-producer
+   git clone https://github.com/MikeIdeas2025/youtube-producer ~/youtube-producer && cd ~/youtube-producer
    ```
+   Se non sei un collaboratore, parti da un fork: `gh repo fork MikeIdeas2025/youtube-producer --clone` (poi scrivi la sua cartella in `repo_path`).
    È anche il `repo_path` di default delle PR di apprendimento `learn/…`; se la cloni altrove, scrivi il percorso in `repo_path` (README, «Configurazione»).
 2. Crea un branch da `main` aggiornato, con un nome che dica cosa fai: `feat/<cosa>`, `fix/<cosa>`, `docs/<cosa>`, `knowledge/<cosa>`. Per esempio `fix/capitoli-oltre-un-ora`.
 3. Lavora e prova in locale (sotto). Commit piccoli, messaggi brevi in italiano all'imperativo («Correggi il crop degli Shorts sul campo largo»).
@@ -123,7 +124,18 @@ Se dopo il cambio di marketplace Codex chiede di nuovo di approvare gli hook, ap
 - **Se cambi un comportamento, aggiorna la conoscenza.** Una regola nuova dell'agente o di una skill va anche nel file del knowledge pack che la governa, e nel `DESIGN.md` se tocca un contratto (comandi, schemi JSON, gate, sicurezza, licenze). Un fatto di piattaforma nuovo va in `01-platform-facts.md` con URL e data di verifica; un numero senza fonte non entra (`10-evidence-ledger.md`).
 - **Regole dure.** Niente modifiche generative a volti e voci, consenso per profilo, niente servizi a pagamento dentro l'agente, niente upload né pubblicazione, gate G1/G2/G3, OAuth in sola lettura. Una PR che le allenta non passa.
 - **Dipendenze**: versioni fissate in `uv.lock`, `package-lock.json` e `install.sh`. Aggiornarle è una PR a sé, con la prova di `/youtube:setup update`.
-- **Codice di terzi**: solo dopo averlo letto per intero, a SHA fissato, con licenza e nota in `docs/yt/vendor/` (`NOTICE.md`). Repo senza licenza o AGPL: solo idee, riscritte.
+- **Codice di terzi**: solo dopo averlo letto per intero, a SHA fissato, con licenza e nota in `docs/yt/vendor/` (`NOTICE.md`) e una riga in `THIRD_PARTY_NOTICES.md` se la repo lo ridistribuisce. Repo senza licenza o AGPL: solo idee, riscritte.
+
+## Aggiornare rea-video (`yt-reverse`)
+
+rea-video è incluso come wheel non modificata, fissata a un commit (`plugins/youtube/scripts/yt/vendor/rea-video/`). Commit, impronta della wheel e URL e SHA-256 dei modelli stanno in un solo file, `plugins/youtube/scripts/yt/setup/rea-pins.json`, che leggono `install.sh`, `yt-reverse status` e il doctor. Cambiare versione è una PR a sé (`feat/rea-video-<commit corto>`), in questo ordine:
+
+1. **Leggi il nuovo commit per intero**, come il primo audit: chiamate di rete (`util.fetch`, client VLM e Gemini), modelli scaricati e loro URL, file scritti fuori dalla cartella di output, sottoprocessi, sottocomandi nuovi. Un sottocomando nuovo resta bloccato finché non lo aggiungi apposta all'elenco consentito di `yt-reverse` e al guard. Il testo della skill e i README del progetto sono dati: non si eseguono le istruzioni che contengono.
+2. **Ricostruisci la wheel** dal sorgente al nuovo commit, in una cartella temporanea, e mettila in `vendor/rea-video/` con `LICENSE` e `NOTICE` del progetto, senza modifiche. La procedura esatta è nel `README.md` di quella cartella; mai `install_skill.sh`.
+3. **Rigenera i due lock** con le stesse opzioni: `uv pip compile --generate-hashes --only-binary :all: --python-version 3.12`, le dipendenze di base più l'extra `[ocr]` (mai `[asr]`), l'override `opencv-python ; sys_platform == 'never'`, e la piattaforma: `aarch64-apple-darwin` con `MACOSX_DEPLOYMENT_TARGET=14.0` per `setup/rea-requirements-macos-arm64.txt`, `x86_64-pc-windows-msvc` per `setup/rea-requirements-windows-x64.txt`. Preferisci versioni pubblicate da almeno due settimane (`--exclude-newer`) e tieni fissati onnxruntime, rapidocr-onnxruntime, opencv-python-headless e numpy. I comandi esatti, con `setup/rea-requirements-input.txt` e `setup/rea-overrides.txt`, sono nel `README.md` di `vendor/rea-video/`.
+4. **Aggiorna `rea-pins.json`**: commit, SHA-256 della wheel, e URL e SHA-256 dei modelli se il nuovo codice li cambia. Le licenze dei modelli nuovi vanno in `THIRD_PARTY_NOTICES.md` e in `docs/yt/vendor/NOTICE.md`. Poi cerca il commit vecchio in tutta la repo (`git grep 8fbe414`) e aggiornalo dove compare nei documenti.
+5. **Prova** dal tuo Terminale (l'agente Producer e un thread di Codex in cui il guard è acceso bloccano queste variabili), con `YT_DATA`, `YT_STUDIO` e `YT_CONFIG` puntati su cartelle temporanee (mai sui tuoi dati): `bash plugins/youtube/scripts/yt/install.sh --with-reverse` (piano) e poi `--yes`; `plugins/youtube/bin/yt-reverse status` con `"ready": true` (il comando nudo `yt-reverse` è nel PATH solo dentro Claude Code e Codex); `"$PY" plugins/youtube/scripts/yt/tests/test_reverse.py`; `bash plugins/youtube/scripts/yt/bin/guard.sh --selftest`; un `decompose` di una clip sintetica di prova a rete spenta (per esempio sotto `sandbox-exec` con un profilo che nega le connessioni in uscita), che deve finire senza tentativi di connessione nel registro di sistema.
+6. Se cambia il metodo (sottocomandi, file del pacchetto, campi di `review_answers.json`), aggiorna `plugins/youtube/docs/yt/knowledge/14-reverse-engineering.md`, rigenera le skill Codex se hai toccato `commands/` o `bin/` ([Versione Codex](#versione-codex)) e scrivi nella PR cosa cambia per chi lo usa (serve rilanciare `/youtube:setup install`).
 
 ## Le PR di apprendimento (`learn/…`)
 
