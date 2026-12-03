@@ -218,8 +218,11 @@ di un programma che il guard non conosce, come `arch`, `xcrun`, `script` o `copr
 annidamento o oltre il budget di lavoro dell'analisi il comando è bloccato); `ln` (e
 `link`, `gln`, `cp -l`/`-s`, `install -l`, `pax -rwl`, `rsync --link-dest`, `cpio -pl`, link creati da codice python,
 perl, ruby o node) verso originali, vault, cartelle sincronizzate o stato di rea; `find` che esegue o passa avanti quello
-che trova nello stato di rea; `sandbox-exec`. È un controllo sul testo: il codice scritto in un file e poi lanciato e
-i nomi costruiti mentre un programma gira restano fuori. Per vault, cartelle sincronizzate e rete la difesa vera è
+che trova nello stato di rea; `sandbox-exec`. È un controllo sul testo: restano fuori il codice scritto in un file e
+poi lanciato (anche config e hook di git), il codice di python, node, perl e simili (anche con `-c`), il codice che
+esegue i propri argomenti (`bash -c '$1' x '…'`, `eval "$1"`), le opzioni di un programma sconosciuto che ne svuotano
+l'ambiente (`arch -c`) e i nomi costruiti mentre un programma gira. Con queste forme passano anche copie, `rm` e
+scritture nel vault, e una variabile protetta cambiata solo per `yt-reverse`. Per vault, cartelle sincronizzate e rete la difesa vera è
 `yt-reverse`, che fa scrivere a rea solo file nuovi (un hard link messo nella cartella non viene riscritto) e su macOS
 si chiude in una sandbox del sistema con tutti i processi che lancia. Dentro un'altra sandbox (Codex, Claude Code con
 la sandbox accesa), dove non può aggiungere la sua, parte solo se il sistema conferma che quella sandbox non lascia
