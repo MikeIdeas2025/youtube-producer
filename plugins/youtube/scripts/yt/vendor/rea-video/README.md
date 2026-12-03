@@ -40,8 +40,11 @@ pycache_prefix=<empty run folder>` (`-S`: no `site` module, so no `.pth` file or
 runs; the prefix: no `.pyc` from the environment's `__pycache__` folders is read, the code comes from the sources).
 Before each run `lib/reverse.py` checks every file of the installed `rea_video` package against the vendored wheel
 (SHA-256 file by file; changed, extra or missing files stop the run), and on macOS closes itself and every process it
-starts in a system sandbox (`sandbox_init`): no writes under configured vaults or synced folders, no network. The
-runner runs in an environment rebuilt from scratch by
+starts in a system sandbox (`sandbox_init`): no writes under configured vaults or synced folders, no network. When it
+already runs inside another sandbox (Codex, Claude Code's sandbox mode), where macOS allows no second one, it asks the
+kernel (`sandbox_check`) whether that sandbox lets it write in a configured vault, a profile's `vault.deliverables`
+folder or `Library/Mobile Documents` / `Library/CloudStorage` of either home, and stops with exit 2 if it does or if
+the question cannot be asked (`status` excepted). The runner runs in an environment rebuilt from scratch by
 `lib/reverse.py` (PATH with the toolkit's ffmpeg first, HOME and TMPDIR/TEMP both set to the run's own temporary
 folder, deleted afterwards, so nothing lands in a real home; `REA_VIDEO_HOME=<data>/rea-home`,
 `REA_VIDEO_MODELS=<data>/models/rea`, `REA_VIDEO_LANG`, `ORT_DISABLE_TELEMETRY=1`, `PYTHONUTF8=1`, `YT_REVERSE_TOOLS`
@@ -66,13 +69,15 @@ environment the runner:
   fetches nothing from the network from the start (the runner stops if `_CSP` is missing: a new rea needs a new
   runner);
 - makes every write create a new file: `open`, `io.open` and `os.open` calls that would truncate an existing file
-  remove that name and create a new one (`O_CREAT|O_EXCL|O_NOFOLLOW`), and appending to or editing a file with more
+  remove that name and create a new one (`O_CREAT|O_EXCL|O_NOFOLLOW`: a symbolic link is not followed when it is the last
+part of the name, links in the folders above are), and appending to or editing a file with more
   than one name is refused; rea's `ffmpeg` runs with `-n` instead of `-y` after its output name is removed, and image
   sequences and `-update` frames come back through a pipe (`-f image2pipe`, the same bytes) and are written the same
   way. A hard link planted in the output folder does not carry rea's output into the file it points to; without the
-  `yt-reverse` sandbox one gap is left, the few microseconds between ffmpeg's `-n` check and its open. On macOS the
-  system sandbox of `yt-reverse` also denies opening an existing file for writing anywhere except `/dev` and
-  `<data>/rea-home`, which closes that gap.
+  `yt-reverse` sandbox (inside another sandbox, or on Windows) one gap is left, the few microseconds between ffmpeg's
+  `-n` check and its open. On macOS the system sandbox of `yt-reverse` also denies opening an existing file for writing
+  anywhere except `/dev` and `<data>/rea-home`, which closes that gap. Only file contents are covered: metadata of a
+  file that also has a name in the output folder can still change.
 
 `yt-reverse` also allows only the local subcommands (`survey`, `decompose`, `summary`, `review`, `apply-review`,
 `moments`, `tiles`, `frames`, `videomd`, `stems`, `probe`), always adds `--no-vlm` (and `--no-asr --no-speakers` to

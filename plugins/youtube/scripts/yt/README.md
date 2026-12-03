@@ -212,13 +212,19 @@ con `--vlm`, `--env-file` o un sottocomando non consentito; ogni comando che nom
 (salvo un solo `ls`, `du`, `stat` o `file`); le variabili che spostano home, studio, data dir, configurazione, vault,
 segreti o ffmpeg o che eseguono codice all'avvio della shell (`HOME`, `USERPROFILE`, `YT_*` della configurazione,
 `PYTHONPYCACHEPREFIX`, `BASH_ENV`, `ENV`, `ZDOTDIR`: `HOME=…`, `export`, `env -u`, `unset`, `read`, `printf -v`,
-`${YT_STUDIO:=…}`, graffe, `$'…'`, `trap`, codice costruito con `$(…)`…; anche `FFREPORT` e `XDG_*_HOME`); `ln` (e
+`${YT_STUDIO:=…}`, graffe, `$'…'`, `trap`, codice costruito con `$(…)`, un argomento `NOME=…`, `-u NOME` o `unset NOME`
+di un programma che il guard non conosce, come `arch`, `xcrun`, `script` o `coproc`…; anche `FFREPORT` e
+`XDG_*_HOME`); i comandi dentro `$(…)`, `` `…` ``, `<(…)`, `>(…)` e gli here-doc senza apici (oltre 8 livelli di
+annidamento o oltre il budget di lavoro dell'analisi il comando è bloccato); `ln` (e
 `link`, `gln`, `cp -l`/`-s`, `install -l`, `pax -rwl`, `rsync --link-dest`, `cpio -pl`, link creati da codice python,
 perl, ruby o node) verso originali, vault, cartelle sincronizzate o stato di rea; `find` che esegue o passa avanti quello
-che trova nello stato di rea; `sandbox-exec`. È un controllo sul testo: per vault, cartelle sincronizzate e rete la
-difesa vera è `yt-reverse`, che fa scrivere a rea solo file nuovi (un hard link messo nella cartella non viene
-riscritto; senza la sandbox di yt-reverse resta solo lo spazio di pochi microsecondi tra il controllo di `ffmpeg -n` e
-la sua apertura) e su macOS si chiude in una sandbox del sistema con tutti i processi che lancia.
+che trova nello stato di rea; `sandbox-exec`. È un controllo sul testo: il codice scritto in un file e poi lanciato e
+i nomi costruiti mentre un programma gira restano fuori. Per vault, cartelle sincronizzate e rete la difesa vera è
+`yt-reverse`, che fa scrivere a rea solo file nuovi (un hard link messo nella cartella non viene riscritto) e su macOS
+si chiude in una sandbox del sistema con tutti i processi che lancia. Dentro un'altra sandbox (Codex, Claude Code con
+la sandbox accesa), dove non può aggiungere la sua, parte solo se il sistema conferma che quella sandbox non lascia
+scrivere nei vault, nelle cartelle `vault.deliverables` e in `Library/Mobile Documents` e `Library/CloudStorage`
+(altrimenti exit 2); lì resta lo spazio di pochi microsecondi tra il controllo di `ffmpeg -n` e la sua apertura.
 Verifica: `bin/guard.sh --selftest` (regole, filtro `agent_type`, prova end-to-end via stdin con un profilo di prova;
 lo esegue anche `yt-doctor`).
 

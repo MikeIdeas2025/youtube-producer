@@ -11,7 +11,8 @@ arriva al processo di rea: interprete finto), .env e .pth estranei nella venv, r
 vero di rea, in tests/fixtures), tetto di 300 s e --clip, status in JSON, runner (pacchetto rea_video finto:
 make_client e Gemini sostituiti, CSP rigida, rete e processi negati anche per percorso, .pth non letti con -S), hard
 link verso una nota messi dove rea, i suoi ffmpeg e il wrapper scrivono (runner: sempre file nuovi; sandbox: nessun
-file esistente aperto in scrittura).
+file esistente aperto in scrittura), dentro un'altra sandbox (si parte solo se vault, cartelle deliverable e cartelle
+sincronizzate non sono scrivibili: sandbox_check finto e vero, con sandbox-exec).
 In fondo un test d'integrazione con rea-video vero, saltato se <YT_DATA>/venv-rea non c'è: decompose su un clip
 sintetico fatto con ffmpeg lavfi, poi summary, review, apply-review e tiles, con una data dir temporanea che punta a
 venv-rea e ai modelli veri (rea-home temporanea: sources.json vero non si tocca).
@@ -1271,6 +1272,126 @@ def test_contain_inside_another_sandbox():
                            capture_output=True, text=True, env=env, timeout=60)
     assert outer.stdout.split() == ["True", "outer"], (outer.stdout, outer.stderr[-300:])
     assert "gira già in una sandbox" in outer.stderr and "sandbox initialization failed" not in outer.stderr, outer.stderr
+
+
+def test_outer_check_mocked():
+    """R3-OUTER-1, sandbox_check finto: dentro un'altra sandbox yt-reverse parte solo se nessuna radice vietata è
+    scrivibile. Scrivibile → UsageError (exit 2) che nomina la radice; tutto negato → parte; sandbox_check che manca
+    o risponde male → UsageError; una radice che non esiste si giudica dalla cartella esistente più vicina; la cartella
+    corrente dentro una radice vietata conta anche se la radice è negata."""
+    vault = TMP / "oc-vault"
+    (vault / "Archivio").mkdir(parents=True, exist_ok=True)
+    missing = TMP / "oc-assente" / "Vault"
+    roots = [vault, missing]
+    # scrivibile: tutto consentito
+    found = RV.outer_open_roots(roots, may_write=lambda p: True)
+    assert any(str(vault) in f and "è scrivibile" in f for f in found), found
+    assert any(str(missing) in f and "non esiste" in f and str(TMP) in f for f in found), found
+    with patched(RV, outer_write_checker=lambda: (lambda p: True)):
+        try:
+            RV.check_outer(roots)
+            raise AssertionError("radici scrivibili accettate")
+        except RV.UsageError as exc:
+            assert str(vault) in str(exc) and "non parte" in str(exc) and "Terminale" in str(exc), exc
+    # negato: niente da segnalare, si parte
+    assert RV.outer_open_roots(roots, may_write=lambda p: False) == []
+    with patched(RV, outer_write_checker=lambda: (lambda p: False)):
+        RV.check_outer(roots)
+    # solo la radice che non esiste ha la cartella sopra scrivibile
+    top = str(TMP / "oc-assente") if (TMP / "oc-assente").exists() else str(TMP)
+    found = RV.outer_open_roots(roots, may_write=lambda p, t=top: os.path.abspath(p) in (t, str(RV._existing(missing))))
+    assert len(found) == 1 and str(missing) in found[0], found
+    # non disponibile
+    def broken():
+        raise RV.OuterCheckError("sandbox_check non disponibile (prova)")
+    with patched(RV, outer_write_checker=broken):
+        try:
+            RV.check_outer(roots)
+            raise AssertionError("controllo impossibile accettato")
+        except RV.UsageError as exc:
+            assert "non riesce a chiedere" in str(exc) and "prova" in str(exc), exc
+    # la cartella corrente dentro il vault, scrivibile, con la radice negata
+    old = os.getcwd()
+    os.chdir(vault / "Archivio")
+    try:
+        here = os.path.abspath(".")
+        found = RV.outer_open_roots([vault], may_write=lambda p, h=here: os.path.abspath(p) == h)
+    finally:
+        os.chdir(old)
+    assert len(found) == 1 and "Archivio" in found[0] and str(vault) in found[0], found
+    # libsandbox che risponde con un codice strano
+    class FakeLib:
+        @staticmethod
+        def sandbox_check(*a):
+            return -1
+    import ctypes
+    class FakeInt:
+        value = 0x40000000
+    with patched(RV, _sandbox_lib=lambda: (type("C", (), {"c_int": type("I", (), {"in_dll": staticmethod(
+            lambda lib, name: FakeInt)})}), FakeLib)):
+        try:
+            RV.outer_write_checker()
+            raise AssertionError("risposta -1 accettata")
+        except RV.OuterCheckError as exc:
+            assert "-1" in str(exc), exc
+    assert ctypes is not None
+    # una cartella vault.deliverables di un profilo (in Codex sta tra le writable_roots) scrivibile con il vault negato
+    chans = Path(os.environ["YT_CHANNELS_DIRS"])
+    chans.mkdir(parents=True, exist_ok=True)
+    prof = chans / "oc-prova.md"
+    prof.write_text('---\nslug: "oc-prova"\nkind: own\nvault:\n  deliverables: "YouTube/Canale Prova/"\n---\n',
+                    encoding="utf-8")
+    deliv = vault / "YouTube" / "Canale Prova"
+    deliv.mkdir(parents=True, exist_ok=True)
+    try:
+        inner = RV.vault_inner_dirs([vault])
+        assert (deliv, vault) in inner, inner
+        found = RV.outer_open_roots([vault], may_write=lambda p, d=str(deliv): os.path.abspath(p) == d, inner=inner)
+        assert len(found) == 1 and "Canale Prova" in found[0], found
+        with patched(RV, outer_write_checker=lambda: (lambda p, d=str(deliv): os.path.abspath(p) == d)):
+            try:
+                RV.check_outer([vault], [vault])
+                raise AssertionError("cartella deliverable scrivibile accettata")
+            except RV.UsageError as exc:
+                assert "Canale Prova" in str(exc), exc
+    finally:
+        prof.unlink()
+
+
+def test_outer_check_kernel():
+    """sandbox_check vero, in un processo nuovo dentro sandbox-exec: il controllo distingue una cartella negata da una
+    consentita (quindi il percorso arriva al kernel: argomento variadico passato bene su questa architettura) e
+    /dev/null è scrivibile; contain() di un sottocomando che scrive dentro una sandbox permissiva si ferma (exit 2 dal
+    main), dentro una che nega le radici vietate parte («outer»). status parte comunque."""
+    if sys.platform != "darwin" or not Path("/usr/bin/sandbox-exec").exists():
+        raise Skip("sandbox solo su macOS")
+    if RV.already_sandboxed():
+        raise Skip("i test girano già in una sandbox")
+    denied, allowed = TMP / "ok-negata", TMP / "ok-aperta"
+    denied.mkdir(exist_ok=True)
+    allowed.mkdir(exist_ok=True)
+    vault = TMP / "ok-vault"
+    vault.mkdir(exist_ok=True)
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import reverse as R\n"
+            "w = R.outer_write_checker(); print(w(sys.argv[2]), w(sys.argv[3]))\n"
+            "try:\n    print(R.contain([R.REA_HOME]))\nexcept R.UsageError as e:\n    print('rifiuto', e)\n"
+            "print(R.contain(None))\n")
+    with env_vars(YT_VAULT=vault):
+        roots = [r for r, _ in RV.refused_roots()]
+        # una radice che non c'è si giudica dalla cartella esistente più vicina: il profilo nega anche quella
+        deny = RV.sandbox_profile(roots + [RV._existing(r) for r in roots if not os.path.lexists(r)] + [denied])
+        perm = f'(version 1)(allow default)(deny file-write* (subpath "{RV.kernel_path(denied)}"))'
+        out = {}
+        for name, prof in (("perm", perm), ("deny", deny)):
+            p = subprocess.run(["/usr/bin/sandbox-exec", "-p", prof, sys.executable, "-I", "-B", "-c", code, str(LIB),
+                                str(denied), str(allowed)], capture_output=True, text=True, env=dict(os.environ),
+                               timeout=60)
+            out[name] = p.stdout.splitlines()
+            assert p.returncode == 0, (name, p.stdout, p.stderr[-500:])
+    assert out["perm"][0] == "False True" and out["deny"][0] == "False True", out
+    assert out["perm"][1].startswith("rifiuto") and str(vault) in out["perm"][1] and "non parte" in out["perm"][1], out
+    assert out["deny"][1] == "outer", out
+    assert out["perm"][2] == "outer" and out["deny"][2] == "outer", out
 
 
 def test_sandbox_profile_and_containment():

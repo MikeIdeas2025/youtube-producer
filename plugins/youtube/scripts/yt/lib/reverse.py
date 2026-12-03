@@ -36,15 +36,21 @@ ffmpeg): niente scritture nei vault configurati e in Library/Mobile Documents e 
 risoluzione dei nomi; nei sottocomandi che scrivono file-write-data negato ovunque tranne /dev e rea-home: si creano
 solo file nuovi. Così un symlink messo in -o mentre rea lavora non porta le scritture nel vault, un hard link (un
 secondo nome di una nota del vault in -o, anche dietro una cartella di -o diventata un symlink, che i controlli sui
-percorsi non distinguono) non si tronca né si riscrive, e un ffprobe o ffmpeg diverso o codice di rea alterato non arrivano al vault né alla rete. In più, con o
-senza sandbox, rea scrive sempre file nuovi (rea_runner.guard_writes: open, io.open e os.open con troncamento tolgono
-il nome e creano con O_EXCL; il suo ffmpeg parte con -n dopo che il nome d'uscita è stato tolto, sequenze di immagini
-e -update tornano da una pipe) e i file temporanei del wrapper hanno nomi casuali. Se yt-reverse gira già in
-un'altra sandbox (Codex, sandbox di Claude Code) macOS non ne accetta una seconda: lo dice su stderr e valgono quella
-esterna, la regola di scrittura del runner e i controlli prima e dopo il lancio (a fine lancio la cartella e la
-cartella temporanea del lancio si ricontrollano: un link comparso intanto dà exit 2). Lì resta solo lo spazio di
-pochi microsecondi tra il controllo di ffmpeg -n e la sua apertura del file: un hard link messo proprio allora verrebbe
-riscritto e il controllo dopo il lancio lo segnala senza poterlo annullare. Su Windows non c'è sandbox (PR 2).
+percorsi non distinguono) non si tronca né si riscrive, e un ffprobe o ffmpeg diverso o codice di rea alterato non
+arrivano al vault né alla rete. In più, con o senza sandbox, rea scrive sempre file nuovi (rea_runner.guard_writes:
+open, io.open e os.open con troncamento tolgono il nome e creano con O_EXCL; il suo ffmpeg parte con -n dopo che il
+nome d'uscita è stato tolto, sequenze di immagini e -update tornano da una pipe) e i file temporanei del wrapper hanno
+nomi casuali. Se yt-reverse gira già in un'altra sandbox (Codex, sandbox di Claude Code, sandbox-exec) macOS non ne
+accetta una seconda: prima di leggere il video o di scrivere qualcosa yt-reverse chiede al sistema (sandbox_check) se
+quella sandbox gli lascia creare o riscrivere file in una radice vietata (ogni vault configurato, Library/Mobile
+Documents e Library/CloudStorage delle due home; per una radice che non esiste, la cartella esistente più vicina; in
+più la cartella corrente e TMPDIR se stanno in una radice vietata o in un vault con .obsidian/). Se sì, o se non
+riesce a chiederlo, si ferma con exit 2 (status no: non scrive). Se no, valgono quella sandbox, la regola di scrittura
+del runner e i controlli prima e dopo il lancio (a fine lancio la cartella e la cartella temporanea del lancio si
+ricontrollano: un link comparso intanto dà exit 2). Lì resta solo lo spazio di pochi microsecondi tra il controllo di
+ffmpeg -n e la sua apertura del file: un hard link messo proprio allora verrebbe riscritto e il controllo dopo il
+lancio lo segnala senza poterlo annullare. Non si vede una sottocartella scrivibile dentro una radice negata (salvo
+cartella corrente e TMPDIR). Su Windows non c'è sandbox (PR 2).
 
 Regole (non disattivabili):
 - VIDEO è un file multimediale locale che esiste: niente URL, protocolli di ffmpeg («concat:», «pipe:»…), «-» né
@@ -938,6 +944,137 @@ def already_sandboxed() -> bool:
         return False
 
 
+# sandbox_check(pid, operazione, SANDBOX_FILTER_PATH | SANDBOX_CHECK_NO_REPORT, percorso) chiede al kernel se questo
+# processo può fare un'operazione su un percorso, senza farla e senza registrare il rifiuto. Il percorso è un argomento
+# variadico: ctypes lo passa come tale (anche su arm64, dove i variadici vanno sullo stack) perché argtypes ne dichiara
+# tre. Risposte: 0 consentito, 1 negato. Un percorso che non esiste dà sempre 1 (anche fuori da ogni sandbox): si
+# chiede per la cartella esistente più vicina.
+SANDBOX_FILTER_PATH = 1                           # enum sandbox_filter_type di libsandbox
+OUTER_WRITE_OPS = (b"file-write-create", b"file-write-data")
+
+
+class OuterCheckError(Exception):
+    """sandbox_check non risponde come dovrebbe: non si sa che cosa la sandbox esterna lascia scrivere."""
+
+
+def _existing(p: Path) -> Path:
+    """p, o la cartella esistente più vicina sopra p."""
+    a = Path(os.path.abspath(p))
+    while not os.path.lexists(a) and a.parent != a:
+        a = a.parent
+    return a
+
+
+def outer_write_checker():
+    """→ funzione percorso esistente → True se questo processo, nella sandbox in cui gira, può crearvi o riscrivervi
+    file (file-write-create o file-write-data consentiti dal kernel), False se no. OuterCheckError se sandbox_check
+    manca, dà una risposta diversa da 0 e 1, o sbaglia il controllo positivo: /dev/null resta scrivibile in ogni
+    sandbox che lascia lavorare un programma, e una chiamata guasta (percorso non passato, sempre «negato») lo darebbe
+    negato."""
+    try:
+        ctypes, lib = _sandbox_lib()
+        flags = SANDBOX_FILTER_PATH | ctypes.c_int.in_dll(lib, "SANDBOX_CHECK_NO_REPORT").value
+    except (OSError, AttributeError, ValueError) as exc:
+        raise OuterCheckError(f"sandbox_check non disponibile ({exc})")
+    pid = os.getpid()
+
+    def ask(op: bytes, path: str) -> bool:
+        rc = lib.sandbox_check(pid, op, flags, os.fsencode(path))
+        if rc not in (0, 1):
+            raise OuterCheckError(f"sandbox_check ha risposto {rc} per {path}")
+        return rc == 0
+
+    if not ask(b"file-write-data", os.devnull):
+        raise OuterCheckError(f"il controllo positivo su {os.devnull} è risultato negato")
+
+    def may_write(path: str) -> bool:
+        return any(ask(op, path) for op in OUTER_WRITE_OPS)
+    return may_write
+
+
+def _probe_forms(p: Path) -> list[str]:
+    """Il percorso (che esiste) come lo scrive la configurazione e come lo vede il kernel, in NFC e NFD."""
+    forms = [os.path.abspath(p)]
+    for v in _sb_paths([p]):
+        if v not in forms and os.path.lexists(v):
+            forms.append(v)
+    return forms
+
+
+def vault_inner_dirs(vaults: list[Path]) -> list[tuple[Path, Path]]:
+    """(cartella, vault): le cartelle vault.deliverables dei profili canale, relative a ogni vault. In Codex la
+    configurazione consigliata le mette tra le cartelle scrivibili (writable_roots): sono scrivibili anche se il vault
+    no. Un profilo illeggibile ferma il controllo (OuterCheckError)."""
+    try:
+        s = _config.settings()
+        rels = [_config.profile_meta(prof).get("vault.deliverables") for prof in _config.list_channels(s).values()]
+    except Exception as exc:  # noqa: BLE001 — qualunque errore: non si sa quali cartelle del vault sono aperte
+        raise OuterCheckError(f"profili canale illeggibili ({exc})")
+    out: list[tuple[Path, Path]] = []
+    for v in vaults:
+        for rel in rels:
+            folder = _config._vault_folder(v, rel)
+            if folder is not None and (folder, v) not in out:
+                out.append((folder, v))
+    return out
+
+
+def outer_open_roots(roots: list[Path], may_write=None, inner: list[tuple[Path, Path]] = ()) -> list[str]:
+    """In una sandbox esterna (Codex, sandbox di Claude Code, sandbox-exec), dove yt-reverse non può aggiungere la
+    sua: le radici vietate (vault configurati, Library/Mobile Documents e Library/CloudStorage delle due home) in cui
+    questo processo potrebbe scrivere, ognuna con il motivo; vuota se nessuna. Una radice che non esiste si giudica
+    dalla cartella esistente più vicina (se lì si può creare, si può creare anche la radice durante il lancio). Si
+    guardano anche inner (le cartelle vault.deliverables dei profili: vault_inner_dirs), la cartella corrente e TMPDIR
+    (le sandbox di solito le lasciano scrivere: dentro una radice vietata o in un vault di Obsidian con .obsidian/, e
+    scrivibili, contano come quella radice). Non si vede un'altra sottocartella scrivibile dentro una radice negata
+    (limite documentato). OuterCheckError se il controllo non si fa."""
+    may_write = may_write or outer_write_checker()
+    found: list[str] = []
+    for root in roots:
+        e = _existing(root)
+        if any(may_write(f) for f in _probe_forms(e)):
+            if _key_parts(e) == _key_parts(Path(os.path.abspath(root))):
+                found.append(f"{root} è scrivibile")
+            else:
+                found.append(f"{root} non esiste ma la cartella {e} è scrivibile (la si potrebbe creare)")
+    for folder, root in inner:
+        e = _existing(folder)
+        if _in_root(e, root) and any(may_write(f) for f in _probe_forms(e)):
+            found.append(f"{e} (dentro {root}) è scrivibile")
+    places = [Path(os.getcwd())] if os.path.isdir(os.getcwd()) else []
+    if os.environ.get("TMPDIR"):
+        places.append(Path(os.environ["TMPDIR"]))
+    for place in places:
+        if not os.path.isdir(place):
+            continue
+        inside = [str(r) for r in roots if _in_root(place, r)]
+        v = _obsidian_vault(place)
+        if v is not None:
+            inside.append(f"vault di Obsidian {v}")
+        if inside and any(may_write(f) for f in _probe_forms(place)):
+            found.append(f"{place} (dentro {inside[0]}) è scrivibile")
+    return list(dict.fromkeys(found))
+
+
+def check_outer(roots: list[Path], vaults: list[Path] | None = None) -> None:
+    """UsageError (exit 2) se la sandbox esterna lascia scrivere in una radice vietata (o in una cartella deliverable
+    di un vault), o se non si sa."""
+    where = "yt-reverse gira dentro un'altra sandbox (Codex, sandbox di Claude Code…), che non lascia aggiungere la sua"
+    outside = ("Lancialo fuori da quella sandbox (dal Terminale, con la sandbox di Claude Code spenta o, in Codex, "
+               "approvandolo fuori dalla sandbox): lì yt-reverse si chiude nella sua")
+    try:
+        open_roots = outer_open_roots(roots, inner=vault_inner_dirs(vaults or []))
+    except OuterCheckError as exc:
+        raise UsageError(f"{where}, e non riesce a chiedere al sistema che cosa quella sandbox lascia scrivere "
+                         f"({exc}): non parte, perché un link in -o porterebbe i file di rea nel vault. {outside}")
+    if open_roots:
+        raise UsageError(f"{where}, e quella sandbox lascia scrivere nel vault o nelle cartelle sincronizzate: "
+                         + "; ".join(open_roots[:4]) + (" …" if len(open_roots) > 4 else "")
+                         + f". Un link in -o porterebbe lì i file di rea, quindi yt-reverse non parte. {outside}, "
+                         "oppure restringi le cartelle scrivibili di quella sandbox (in Codex: conversazione aperta "
+                         "nello studio, non nella home né nel vault, e senza cartelle del vault tra le writable_roots)")
+
+
 def contain(rewritable: list[Path] | None = None) -> str:
     """Chiude yt-reverse e tutti i processi che lancia (ffprobe, ffmpeg, rea e i suoi ffmpeg) in una sandbox di macOS
     (sandbox_init, irreversibile): niente scritture nei vault configurati e nelle cartelle sincronizzate delle due home
@@ -945,9 +1082,11 @@ def contain(rewritable: list[Path] | None = None) -> str:
     scrivono) solo file nuovi, mai un file esistente aperto in scrittura, tranne /dev e rea-home. Va chiamata prima di
     leggere il video o di scrivere qualcosa: un symlink o un hard link comparso in -o durante il lancio, un
     ffprobe/ffmpeg diverso o codice alterato non arrivano al vault né agli originali.
-    "sandbox" se applicata; "outer" se il processo è già in un'altra sandbox (macOS non ne accetta una seconda:
-    valgono quella, le scritture del runner sempre su file nuovi e i controlli prima e dopo il lancio); "none" fuori
-    da macOS. SetupError se non si applica per altri motivi (yt-reverse non parte)."""
+    "sandbox" se applicata; "outer" se il processo è già in un'altra sandbox (macOS non ne accetta una seconda) e
+    quella non lascia scrivere in nessuna radice vietata (check_outer, chiesto al kernel con sandbox_check: valgono
+    quella, le scritture del runner sempre su file nuovi e i controlli prima e dopo il lancio; status non scrive e non
+    si controlla); UsageError (exit 2) se la sandbox esterna lascia scrivere in una radice vietata o non si riesce a
+    chiederlo; "none" fuori da macOS. SetupError se non si applica per altri motivi (yt-reverse non parte)."""
     if sys.platform != "darwin":
         return "none"
     profile = sandbox_profile([r for r, _ in refused_roots()], rewritable)
@@ -969,8 +1108,16 @@ def contain(rewritable: list[Path] | None = None) -> str:
         return "sandbox"
     why = err.value.decode("utf-8", "replace") if err.value else "?"
     if already_sandboxed():
+        if rewritable is None:                    # status: non scrive niente
+            log("yt-reverse: gira già in una sandbox (Codex, sandbox di Claude Code…) e macOS non ne aggiunge una "
+                "seconda")
+            return "outer"
+        rr = refused_roots()
+        vaults = [r for r, k in rr if k == "vault"]
+        check_outer(vaults + [r for r, k in rr if k != "vault"], vaults)       # i vault per primi
         log("yt-reverse: gira già in una sandbox (Codex, sandbox di Claude Code…) e macOS non ne aggiunge una seconda: "
-            "le scritture le limita quella; yt-reverse ricontrolla le cartelle prima e dopo il lancio")
+            "quella non lascia scrivere nei vault né nelle cartelle sincronizzate (chiesto al sistema); yt-reverse "
+            "ricontrolla le cartelle prima e dopo il lancio")
         return "outer"
     raise SetupError(f"sandbox di yt-reverse non applicata ({why[:200]}): yt-reverse non parte senza")
 

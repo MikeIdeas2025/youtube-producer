@@ -47,13 +47,23 @@
 #      eseguono codice all'avvio di una shell (HOME, USERPROFILE, HOMEDRIVE, HOMEPATH, YT_STUDIO, YT_DATA, YT_CONFIG,
 #      YT_VAULT, YT_CHANNELS_DIRS, YT_SECRETS, YT_FFMPEG, YT_FFPROBE, FFREPORT, XDG_CONFIG_HOME, XDG_DATA_HOME,
 #      XDG_CACHE_HOME, XDG_STATE_HOME, CLAUDE_PLUGIN_DATA, CLAUDE_CONFIG_DIR, PYTHONPYCACHEPREFIX, BASH_ENV, ENV,
-#      ZDOTDIR), in nessuna forma: NOME=, NOME+=, NOME[i]=, export/declare/typeset/local/readonly (con ogni opzione,
+#      ZDOTDIR), nelle forme della shell che il guard legge: NOME=, NOME+=, NOME[i]=, export/declare/typeset/local/
+#      readonly (con ogni opzione,
 #      anche solo il nome e i nameref -n, con graffe {HOME,X}=, $'HOME=…' o una variabile che contiene NOME=…), env
 #      NOME= (anche $a), env -u/-i/-S, exec -c, unset (anche -m con un pattern), read, printf -v e print -v, mapfile,
 #      getopts, for/select, let, declare -i e l'aritmetica ($((…)), ${x:…}, [[ … ]], indici), ${NOME:=…} e
 #      ${NOME::=…}, set/setenv, launchctl setenv, trap '…', bash -c "$c", source/. di <(…), /dev/stdin o /dev/fd/*,
 #      NOME= dentro $(…), i backtick e gli here-doc letti da una shell, il nome accanto a eval, a <(…) o a una pipe
-#      verso una shell. Niente codice costruito mentre gira (bash -c "$(…)", eval "$(…)", trap "$(…)", xargs che
+#      verso una shell; un argomento NOME=… (anche con apici, $'…', graffe o una variabile nota), -u NOME, -uNOME,
+#      --unset[=]NOME o unset NOME di un comando che il guard non conosce (arch, xcrun, script, coproc, ssh…: può
+#      lanciarne un altro; anche un'opzione seguita dal nome nudo, come arch -d NOME), salvo echo, printf, print, grep,
+#      egrep, fgrep, rg, jq, yt-jq, sed, awk, gawk, test, [, make (NOME=… lì è testo o una variabile di make) e i
+#      comandi i cui argomenti il guard legge già (scritture, find, xargs, git, gh, yt-*, ffmpeg, which…); per quel
+#      comando il resto da un comando con regole in poi (env, ln, rm, cp, bash, python, rea-video, yt-reverse…) si
+#      controlla come comando annidato, e uno here-doc letto da una shell dietro di lui (arch bash <<EOF) come comandi.
+#      Un'opzione che svuota l'ambiente di un programma sconosciuto (arch -c) non si riconosce; i comandi che git
+#      lancia (rebase --exec, alias con !, core.pager…) si controllano come bash -c (regola N). Niente codice
+#      costruito mentre gira (bash -c "$(…)", eval "$(…)", trap "$(…)", xargs che
 #      costruisce il comando, env {} o sh -c {}). NOME= dentro testo che la shell non esegue (virgolette doppie
 #      letterali, here-doc di dati o di codice python, argomenti come make ENV=dev) non conta. `ln` (e link, gln,
 #      cp -l|-s, install -l, pax -rwl, rsync --link-dest; cpio -pl sempre) non punta a originali, vault, cartelle
@@ -67,7 +77,15 @@
 #   N. lanciatori: `_run <comando> …` e `bash|sh|zsh <script> …` valgono come il comando che lanciano
 #      (`bash …/_run yt-learn propose-pr` = `yt-learn propose-pr`); le regole valgono anche dentro `bash -c` con le
 #      opzioni unite (`bash -lc`, `sh -ec`, `zsh -xc`), dentro `find -exec …` e dopo le parole chiave della shell
-#      (`if`, `then`, `do`, `{`, `!`…)
+#      (`if`, `then`, `do`, `{`, `!`…). Anche i comandi che git lancia valgono come `bash -c`: rebase --exec|-x,
+#      bisect run, submodule foreach, filter-branch --*-filter, difftool -x, --upload-pack|--receive-pack|--exec, URL
+#      ext::, alias con ! e le chiavi che sono un comando (core.pager, pager.*, core.editor, sequence.editor,
+#      core.sshCommand, diff.external, filtri, credential.helper…) date con -c, clone -c, git config o
+#      GIT_CONFIG_PARAMETERS, e le variabili GIT_PAGER, GIT_EDITOR, EDITOR, GIT_SEQUENCE_EDITOR, GIT_SSH_COMMAND…
+#      scritte nel comando; un alias senza ! vale come git <valore> (`git -c alias.p=push p` = `git push`);
+#      --config-env su quelle chiavi è bloccato. Limite: configurazione e hook di git scritti in un file (.git/config,
+#      ~/.gitconfig, include.path, core.hooksPath, .gitattributes), i programmi git-<nome> nel PATH e un alias che
+#      esegue i suoi argomenti ('!sh -c "$1"', come bash -c "$1") restano fuori
 #
 # Codex (codex/hooks.json): `guard.sh --codex pre` (PreToolUse su Bash, apply_patch e strumenti MCP) e `guard.sh --codex prompt`
 # (UserPromptSubmit). Codex non dice quale agente lancia il comando, quindi il guard si accende per thread (sessione)
@@ -97,13 +115,14 @@
 # Codex fa passare il comando se l'hook non parte o va in errore: yt-config (codex_guard) dice se l'hook ha visto il
 # thread negli ultimi minuti (ogni chiamata dell'hook rinfresca il marcatore).
 #
-# Analisi: tokenizzazione shell (shlex) per comandi semplici, pipe, cd, assegnazioni, bash -c/eval, $(…) e `…`
-# (anche tra "…", in ${…}, nell'aritmetica e negli here-doc senza apici); se fallisce, controlli prudenti sul testo.
+# Analisi: tokenizzazione shell (shlex) per comandi semplici, pipe, cd, assegnazioni, bash -c/eval/trap, $(…), `…`,
+# <(…), >(…) (anche tra "…", in ${…}, nell'aritmetica e negli here-doc senza apici) e gli here-doc letti da una shell;
+# oltre 8 livelli di annidamento o oltre il budget di lavoro si blocca; se fallisce, controlli prudenti sul testo.
 # Test: "${CLAUDE_PLUGIN_ROOT}"/scripts/yt/bin/guard.sh --selftest (lo esegue anche yt-doctor) · --help: queste regole
 set -u
 
 case "${1:-}" in
-  -h|--help) sed -n '2,102p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,121p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 
 if [ "${1:-}" = "--codex" ]; then
@@ -325,8 +344,9 @@ _PROT_ALT = "|".join(sorted(PROTECTED_ENV, key=len, reverse=True))
 PROT_DEFAULT_RE = re.compile(r"\$\{\s*(" + _PROT_ALT + r")\s*:*=")      # ${NOME=…}, ${NOME:=…}, zsh ${NOME::=…}
 PROT_ASSIGN_RE = re.compile(r"(?<![\w$./-])(" + _PROT_ALT + r")(?:\[[^\]]*\])?\s*(?:\+|[-*/%&|^]|<<|>>)?=(?!=)")
 PROT_WORD_RE = re.compile(r"(?<![\w$])(?<!\$\{)(" + _PROT_ALT + r")(?![\w])")
-FED_CODE_RE = re.compile(
+FED_CODE_RE = re.compile(          # anche una shell più avanti nello stesso pezzo di pipe (… | arch -arm64 bash)
     r"\|&?\s*(?:sudo\s+)?(?:\S*/)?(?:(?:ba|z|da|k|c|tc)?sh|fish)\b"
+    r"|\|&?[^|;&\n]*?(?:\s|/)(?:(?:ba|z|da|k|c|tc)?sh|fish)(?=\s|$|[;&|)])"
     r"|(?:^|[\s;&|({!`])(?:(?:\S*/)?(?:(?:ba|z|da|k|c|tc)?sh|fish)|source|\.)(?:\s+-\S+)*\s*(?:<\(|<<|<(?!\()|/dev/stdin|/dev/fd/)"
     r"|(?:^|[\s;&|({!`])eval\b")
 NAMEREF_RE = re.compile(r"(?:^|[\s;&|({!`])(?:declare|typeset|local)\s+(?:[-+]\w+\s+)*-\w*n")
@@ -388,12 +408,13 @@ def inside(p, root):
 # bersagli in scrittura per la regola C4. In Claude Code restano vuote: nessun effetto.
 CODEX_PROTECT = []
 TARGETS = None
+SPECULATIVE = [0]                  # >0 dentro un controllo speculativo di check_wrapped (b): bersagli solo «forse»
 
 
 def check_protected(path, raw_tok, what):
     """Originali (src/ delle cartelle di lavoro, ~/Downloads/*.mp4|mov) e vault fuori dalle cartelle deliverable."""
     if TARGETS is not None:
-        TARGETS.append((path, raw_tok, what))
+        TARGETS.append((path, raw_tok, what, SPECULATIVE[0] > 0))
     for p in variants(path):
         for root, allow in CODEX_PROTECT:
             if inside(p, root) and not any(inside(p, a) for a in allow):
@@ -527,6 +548,18 @@ def decode_ansi_c(text):
     return "".join(out)
 
 
+def _stdin_reader(a):
+    """«shell» se a (dopo core) è una shell senza script (o con -s / -), «code» se è un interprete senza codice negli
+    argomenti (o con -), altrimenti «data»."""
+    exe = os.path.basename(a[0]) if a else ""
+    if exe in SHELLS and (not shell_script_argv(a[1:]) or shell_script_argv(a[1:])[:1] == ["-"]):
+        return "shell"
+    if exe.rstrip("0123456789.") in INTERP | {"pythonw", "py", "osascript"} and \
+            (not positionals(a[1:], ("-c", "-e", "-m", "-W", "-X", "-E")) or "-" in a[1:]):
+        return "code"
+    return "data"
+
+
 def heredocs(cmd):
     """[(lettore, corpo)] degli here-doc: lettore = «shell» (bash/sh/zsh… senza script, o con -s, o il cui testo va in
     pipe a una shell), «code» (python/node/perl/ruby che legge il codice dallo stdin) o «data» (cat, tee, git…).
@@ -554,13 +587,16 @@ def heredocs(cmd):
                 argv = shlex.split(re.sub(r"\d*[<>]+&?\S*", " ", before))
             except ValueError:
                 argv = []
-            a, _ = core(argv, {}) if argv else ([], {})
-            exe = os.path.basename(a[0]) if a else ""
-            if exe in SHELLS and (not shell_script_argv(a[1:]) or shell_script_argv(a[1:])[:1] == ["-"]):
-                kind = "shell"
-            elif exe.rstrip("0123456789.") in INTERP | {"pythonw", "py", "osascript"} and \
-                    (not positionals(a[1:], ("-c", "-e", "-m", "-W", "-X", "-E")) or "-" in a[1:]):
-                kind = "code"
+            try:
+                a, _ = core(argv, {}) if argv else ([], {})
+            except Block:
+                a = argv
+            kind = _stdin_reader(a)
+            for k in range(1, len(a)):            # un lanciatore che il guard non conosce (arch bash <<EOF, coproc…)
+                if kind != "data":
+                    break
+                if not a[k].startswith("-"):
+                    kind = _stdin_reader(a[k:])
             if re.search(r"\|&?\s*(?:sudo\s+)?(?:\S*/)?(?:(?:ba|z|da|k|c|tc)?sh|fish)\b", after):
                 kind = "shell"
             pending.append((m.group(1) == "-", m.group(3), kind, []))
@@ -1352,6 +1388,13 @@ def find_exec_argvs(args):
 
 # ── regole sui comandi ──────────────────────────────────────────────────────
 def check_command(argv, redirs, state, depth):
+    """Le regole su un comando semplice; poi (dopo, così i messaggi delle regole restano quelli) i controlli generici
+    sui comandi che ne lanciano un altro senza che il guard li conosca (check_wrapped)."""
+    _check_rules(argv, redirs, state, depth)
+    check_wrapped(argv, state, depth)
+
+
+def _check_rules(argv, redirs, state, depth):
     cwd, env = state["cwd"], state["env"]
     collect_rea_hits(argv, redirs, state)
     for r in redirs:
@@ -1412,25 +1455,10 @@ def check_command(argv, redirs, state, depth):
         nested = args[1] if args[0] == "--" and len(args) > 1 else args[0]
         nested, what = "" if nested.startswith("-") else nested, "trap"
     if nested:
-        if re.match(r"\s*(?:\$\(|`)", nested):
-            raise Block(f"{exe} con codice che è l'uscita di un comando ({nested[:60]}): costruito mentre gira, l'hook "
-                        "non vede che cosa esegue (variabili protette, venv-rea; regola 9)")
-        deeper(depth, what)
-        subst_spend(len(nested) // SCAN_COST + 4)
-        sub = dict(state)
-        sub["env"] = dict(cmd_env)
-        analyze(nested, sub, depth + 1)
-        wide = expand_vars(nested, cmd_env)
-        if wide != nested:
-            subst_spend(len(wide) // SCAN_COST + 4)
-            sub = dict(state)
-            sub["env"] = dict(cmd_env)
-            analyze(wide, sub, depth + 1)
-        check_env_raw_text(nested)
-        check_env_raw_text(wide)
+        check_code(nested, exe, what, state, cmd_env, depth)
 
     # N. lanciatori: bash|sh|zsh <script> … e _run <comando> … valgono come il comando che lanciano; anche i comandi
-    # di find -exec
+    # di find -exec e quelli che git lancia (git_runs)
     if exe in SHELLS and not shell_has_c(args):
         launched = shell_script_argv(args)
         if launched:
@@ -1447,6 +1475,19 @@ def check_command(argv, redirs, state, depth):
                             "venv-rea): vietato all'agente (regola 9)")
             deeper(depth, "find -exec")
             check_command(sub, [], state, depth + 1)
+    if exe == "git":
+        codes, argvs = git_runs(args, cmd_env)
+        # dentro, senza le variabili che git ha già dato (GIT_PAGER, GIT_CONFIG_…): un git annidato non le rilegge
+        genv = {k: v for k, v in cmd_env.items() if k not in GIT_CODE_ENV and not k.startswith("GIT_CONFIG_")}
+        for what, code in codes:
+            if code.strip():
+                check_code(code, exe, f"git ({what})", state, genv, depth, raw_first=True)
+        for what, launched in argvs:
+            if launched:
+                deeper(depth, f"git ({what})")
+                sub = dict(state)
+                sub["env"] = dict(genv)
+                check_command(launched, [], sub, depth + 1)
 
     # 1. hyperframes
     for i, t in enumerate(a):
@@ -1552,7 +1593,130 @@ def check_command(argv, redirs, state, depth):
                 raise Block("find con -delete/-exec rm su …/src…: gli originali non si toccano mai")
 
 
-GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path"}
+# R3-ENV-1: un comando che il guard non conosce può lanciarne un altro (arch, xcrun, script, coproc, ssh, uv run…):
+# senza un elenco di lanciatori, due controlli generici sui suoi argomenti.
+# (a) NOME=… di una variabile protetta (dopo apici, $'…', graffe e variabili note) o -u NOME, -uNOME, --unset[=]NOME,
+#     unset NOME, o un'opzione seguita dal nome nudo (arch -d NOME), come argomento di un comando che non è in
+#     ARG_TEXT_OK né in WRAPPED_SKIP (comandi i cui argomenti il guard legge già): blocca. ARG_TEXT_OK, comandi che non lanciano
+#     niente e non mettono un argomento nell'ambiente di un processo né in una variabile della shell: echo, printf e
+#     print (stampano; printf -v / print -v le vede check_env_forms), grep, egrep, fgrep, rg (NOME=… è un pattern o
+#     un file), jq e yt-jq (filtri JSON; --arg dà variabili di jq), sed (script o file; il comando e di GNU sed lancia
+#     una shell con l'ambiente di sed, non con l'argomento), awk e gawk (NOME=… è una variabile di awk, che system() e
+#     le pipe non ricevono nell'ambiente), test e [ (confronti). make e gmake: NOME=… è una variabile di make, che make
+#     passa alle ricette del Makefile, cioè a codice in un file (limite documentato, come python x.py): make -C repo
+#     ENV=dev passa. Le forme della shell (export, declare, unset, read, set, let, [[, ((, eval, trap, bash -c, source)
+#     le vede check_env_forms.
+# (b) Se un argomento successivo (non un'opzione) è un comando su cui il guard ha regole (WRAPPED_TRIGGERS) ed è
+#     seguito da almeno un argomento, il resto si controlla come un comando annidato (deeper): arch -arm64 env HOME=…,
+#     xcrun ln <nota> …, coproc rm <nota>, script -q /dev/null bash -c "…", coproc <venv-rea>/bin/python ….
+ARG_TEXT_OK = {"echo", "printf", "print", "grep", "egrep", "fgrep", "rg", "jq", "yt-jq", "sed", "awk", "gawk", "test",
+               "["}
+MAKE_VARS_OK = {"make", "gmake"}
+SHELL_FORMS = DECLARE | SHELLS | {"[[", "((", "let", "eval", "trap", "alias", "set", "source", ".", "fc", "unset",
+                                  "read", "vared", "mapfile", "readarray", "getopts", "for", "select", "setenv",
+                                  "unsetenv"}
+# (b) non si applica ai comandi i cui argomenti il guard legge già (scritture, find, xargs, git, gh, yt-*) o che non
+# lanciano gli argomenti come comandi (ffmpeg, ffprobe e quelli che cercano un nome: which, whereis, type, man)
+WRAPPED_SKIP = ARG_TEXT_OK | SHELL_FORMS | {
+    "cd", "pushd", "popd", "_run", "find", "xargs", "git", "gh", "yt-reverse", "thumbvision", "ffmpeg", "ffprobe",
+    "which", "whereis", "type", "man", "rm", "unlink", "rmdir", "trash", "srm", "mv", "cp", "gcp", "rsync", "ditto",
+    "install", "ln", "gln", "link", "pax", "cpio", "tee", "touch", "mkdir", "truncate", "dd"}
+WRAPPED_TRIGGERS = ({"env", "ln", "gln", "link", "rm", "unlink", "rmdir", "trash", "srm", "mv", "cp", "gcp", "rsync",
+                     "ditto", "install", "pax", "cpio", "tee", "touch", "mkdir", "truncate", "dd", "scp", "tar", "zip",
+                     "unzip", "rea-video", "rea_video", "yt-reverse", "sandbox-exec", "unset", "read", "printf",
+                     "print", "mapfile", "readarray", "getopts", "let", "set", "setenv", "launchctl", "trap", "source",
+                     "eval", "alias", "exec", "sudo", "doas", "nohup", "xargs", "find", "git", "gh", "yt-learn", "npx",
+                     "npm", "hyperframes", "yt-dlp", "curl", "wget", "osascript", "pip", "pip3", "uv", "uvx", "pipx"}
+                    | SHELLS | DECLARE)                # e REA_TREE_VERBS (definito più sotto)
+CODE_INTERP = {"pythonw", "py", "osascript", "bun", "deno", "php", "lua", "nodejs"}
+CODE_OPTS = {"-c", "-e", "-E", "-r", "-p", "--eval", "--print", "-x"}
+WRAPPED_MAX = 16                    # posizioni del resto controllate per comando (il lavoro conta nel budget)
+WRAPPED_INNER = []                  # argv dei resti in controllo: lì (b) non riparte (ogni posizione la prova chi
+                                    # chiama)
+UNSET_OPTS_RE = re.compile(r"^(?:-u|--unset)=?(.*)$")
+
+
+def _arg_words(t, env):
+    """Le parole che un argomento può diventare: graffe {a,b}, variabili note espanse (a='HOME=…'; cmd $a)."""
+    out = []
+    for v in brace_variants(t):
+        out.append(v)
+        if "$" in v:
+            out += expand_vars(v, env).split()
+    return out
+
+
+def check_wrapped(argv, state, depth):
+    """R3-ENV-1, regole (a) e (b) sopra, per un comando che il guard non conosce."""
+    env = state["env"]
+    try:
+        a, _ = core(argv, env)
+    except Block:
+        raise
+    if not a:
+        return
+    exe = os.path.basename(a[0])
+    args = a[1:]
+    if exe in WRAPPED_SKIP or exe.startswith("yt-"):
+        return
+    # (b) il resto da un comando con regole in poi, come comando annidato. Il ciclo prova già ogni posizione: dentro un
+    # resto (b) non riparte (niente catene né ventagli che crescono con il numero di parole)
+    seen = 0
+    for k, t in enumerate([] if any(argv is x for x in WRAPPED_INNER) else args):
+        if seen >= WRAPPED_MAX:
+            break
+        if t.startswith("-") or k + 1 >= len(args):
+            continue
+        name = os.path.basename(t)
+        if name in WRAPPED_TRIGGERS or name in REA_TREE_VERBS or name.rstrip("0123456789.") in INTERP | {"pythonw",
+                                                                                                            "py"}:
+            seen += 1
+            deeper(depth, f"{exe} che lancia {name}")
+            subst_spend(sum(len(x) for x in args[k:]) // SCAN_COST + 4)
+            sub = dict(state)
+            sub["env"] = dict(env)
+            rest = args[k:]
+            SPECULATIVE[0] += 1
+            WRAPPED_INNER.append(rest)
+            try:
+                check_command(rest, [], sub, depth + 1)
+            finally:
+                SPECULATIVE[0] -= 1
+                WRAPPED_INNER.pop()
+    if exe in MAKE_VARS_OK:
+        return
+    # (a) NOME=… protetto, -u NOME, --unset[=]NOME, unset NOME tra gli argomenti. Il codice di un interprete (-c, -e
+    # …) no: lì NOME= è una variabile del linguaggio (python -c "HOME=os.path.expanduser('~')"), e il codice che cambia
+    # l'ambiente e poi lancia (os.environ, ENV[…]) resta un limite documentato del controllo sul testo
+    code_arg = exe.rstrip("0123456789.") in INTERP | CODE_INTERP
+    for i, t in enumerate(args):
+        if code_arg and i and args[i - 1] in CODE_OPTS:
+            continue
+        for w in _arg_words(t, env):
+            m = ASSIGN_RE.match(w)
+            if m and m.group(1) in PROTECTED_ENV:
+                raise Block(f"{exe} … {w[:60]}: un argomento che assegna {m.group(1)} a un comando che il guard non "
+                            f"conosce (potrebbe lanciare un altro programma con quell'ambiente, come arch, xcrun, "
+                            f"coproc): {PROTECTED_MSG}")
+            u = UNSET_OPTS_RE.match(w)
+            name = None
+            if u and u.group(1):
+                name = u.group(1)
+            elif w == "unset" and i + 1 < len(args):
+                name = next((x for x in args[i + 1:] if not x.startswith("-")), None)
+            elif w.startswith("-") and "=" not in w and i + 1 < len(args):
+                name = args[i + 1]                # -u NOME, arch -d NOME, --delete NOME: un'opzione e il nome nudo
+            if name is not None and expand_vars(name, env) in PROTECTED_ENV:
+                raise Block(f"{exe} … {w} {name}: toglierebbe {name} a un comando lanciato da un programma che il "
+                            f"guard non conosce: {PROTECTED_MSG}")
+
+
+GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env",
+                  "--exec-path", "--attr-source", "--shallow-file"}
+# opzioni globali di git senza valore (dopo un'altra opzione la parola seguente può essere il suo valore: git_runs)
+GIT_BOOL_OPTS = {"-p", "--paginate", "-P", "--no-pager", "--bare", "--no-replace-objects", "--no-lazy-fetch",
+                 "--no-optional-locks", "--no-advice", "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs",
+                 "--icase-pathspecs", "-v", "--version", "-h", "--help", "--html-path", "--man-path", "--info-path"}
 LEARN_PR_RAW = re.compile(r"propose[-_]pr", re.I)
 GH_WRITE_RAW = re.compile(r"\bgh\b\W{1,6}pr\W{1,6}(merge|create|ready)\b", re.I)
 GIT_PUSH_RAW = re.compile(r"\bgit\b(?:\W{1,6}-[Cc]\W{1,6}[^\s'\",]+)*\W{1,6}push\b", re.I)
@@ -1571,6 +1735,221 @@ def git_subcommand(args):
             continue
         return t
     return None
+
+
+def check_code(nested, exe, what, state, cmd_env, depth, raw_first=False):
+    """Codice di shell che un comando lancia (bash -c, eval, trap, i comandi di git): si analizza come un comando, anche
+    con le variabili note espanse; codice che è l'uscita di un comando ($(…), `…`) è costruito mentre gira: bloccato.
+    raw_first: prima il controllo sul testo (NOME= protetto), così un testo che la tokenizzazione non legge non lo
+    salta."""
+    if re.match(r"\s*(?:\$\(|`)", nested):
+        raise Block(f"{exe} con codice che è l'uscita di un comando ({nested[:60]}): costruito mentre gira, l'hook "
+                    "non vede che cosa esegue (variabili protette, venv-rea; regola 9)")
+    wide = expand_vars(nested, cmd_env)
+    if raw_first:
+        check_env_raw_text(nested)
+        check_env_raw_text(wide)
+    deeper(depth, what)
+    subst_spend(len(nested) // SCAN_COST + 4)
+    sub = dict(state)
+    sub["env"] = dict(cmd_env)
+    analyze(nested, sub, depth + 1)
+    if wide != nested:
+        subst_spend(len(wide) // SCAN_COST + 4)
+        sub = dict(state)
+        sub["env"] = dict(cmd_env)
+        analyze(wide, sub, depth + 1)
+    check_env_raw_text(nested)
+    check_env_raw_text(wide)
+
+
+# CL1-GITRUN-1: i modi di git di lanciare un comando. Il testo che git passa a una shell si controlla come lo script di
+# bash -c (check_code): rebase --exec|-x (anche --ex, --exec=, -xCMD, -ix CMD), alias con ! (-c alias.X='!…'), le
+# chiavi di configurazione che sono un comando (GIT_CODE_KEY_RE) in -c, clone -c|--config, git config <chiave> <valore>,
+# GIT_CONFIG_PARAMETERS e GIT_CONFIG_KEY_n/VALUE_n, le variabili GIT_PAGER, GIT_EDITOR, EDITOR… (GIT_CODE_ENV) scritte
+# nel comando, filter-branch --*-filter|--setup, difftool -x|--extcmd, --upload-pack|--receive-pack|--exec|clone -u.
+# bisect run e submodule foreach anche come comando annidato (argv), gli URL ext:: come comando annidato, un alias
+# senza ! come gli argomenti di git che rappresenta (git -c alias.p=push p = git push). --config-env su una chiave
+# che è un comando: bloccato (il valore viene da una variabile che l'hook non vede). Ogni valore di -c passa anche dal
+# controllo sul testo (NOME= protetto). Limite: configurazione o hook scritti in un file (.git/config, ~/.gitconfig,
+# include.path, core.hooksPath, .gitattributes) e poi usati, e i programmi git-<nome> nel PATH: codice in un file.
+GIT_CODE_KEY_RE = re.compile(
+    r"^(?:pager\..+|core\.(?:pager|editor|sshcommand|askpass|fsmonitor|gitproxy)|sequence\.editor"
+    r"|diff\.(?:external|.+\.(?:command|textconv))|merge\..+\.driver|filter\..+\.(?:clean|smudge|process)"
+    r"|credential(?:\..+)?\.helper|gpg(?:\..+)?\.program|(?:diff|merge)tool\..+\.(?:cmd|path)"
+    r"|remote\..+\.(?:uploadpack|receivepack|proxy|vcs)|uploadpack\.packobjectshook|sendemail\..*(?:cmd|smtpserver)"
+    r"|(?:web|instaweb)\.(?:browser|httpd)|browser\..+\.(?:cmd|path)|man\..+\.(?:cmd|path)|interactive\.difffilter)$",
+    re.I)
+GIT_URL_REWRITE_RE = re.compile(r"^url\.(.+)\.(?:push)?insteadof$", re.I)
+GIT_CODE_ENV = ("GIT_PAGER", "PAGER", "GIT_EDITOR", "EDITOR", "VISUAL", "GIT_SEQUENCE_EDITOR", "GIT_SSH_COMMAND",
+                "GIT_SSH", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_EXTERNAL_DIFF", "GIT_PROXY_COMMAND")
+GIT_FILTER_OPTS = {"--setup", "--env-filter", "--tree-filter", "--index-filter", "--parent-filter", "--msg-filter",
+                   "--commit-filter", "--tag-name-filter"}
+GIT_TRANSPORT = {"clone", "fetch", "pull", "push", "ls-remote", "archive", "fetch-pack", "send-pack"}
+GIT_CONFIG_READS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--unset", "--unset-all", "--list", "-l",
+                    "--remove-section", "--rename-section", "--edit", "-e", "--get-color", "--get-colorbool"}
+GIT_CONFIG_VALUE_OPTS = {"-f", "--file", "--blob", "--type", "--default", "--comment", "--value", "--url"}
+
+
+def _git_opt_values(args, longs, shorts="", bools=""):
+    """I valori delle opzioni che prendono un comando: --opt v, --opt=v e i prefissi che git accetta (--ex = --exec),
+    -x v, -xv e -x in un gruppo di opzioni corte senza valore (-ix v). Si ferma a --."""
+    out, i = [], 0
+    while i < len(args):
+        t = args[i]
+        if t == "--":
+            break
+        if t.startswith("--") and len(t) > 2:
+            name, eq, val = t.partition("=")
+            if any(lo.startswith(name) for lo in longs):
+                if eq:
+                    out.append(val)
+                elif i + 1 < len(args):
+                    out.append(args[i + 1])
+                    i += 1
+        elif t.startswith("-") and len(t) > 1 and shorts:
+            for k in range(1, len(t)):
+                if t[k] in shorts:
+                    if t[k + 1:]:
+                        out.append(t[k + 1:])
+                    elif i + 1 < len(args):
+                        out.append(args[i + 1])
+                        i += 1
+                    break
+                if t[k] not in bools:
+                    break
+        i += 1
+    return out
+
+
+def _git_ext(url):
+    """ext::comando arg% con% spazi: l'argv che git lancia (senza shell; «% » è uno spazio, «%%» un %)."""
+    parts = re.split(r"(?<!%) ", url[5:])
+    return [p.replace("% ", " ").replace("%%", "%") for p in parts if p]
+
+
+def git_runs(args, cmd_env):
+    """(codici, argv) che git lancerebbe con questi argomenti (vedi sopra): i codici si controllano come lo script di
+    bash -c, gli argv come comandi annidati. Una parola dopo un'opzione globale che il guard non conosce (forse il suo
+    valore, forse il sottocomando) vale in tutti e due i modi."""
+    codes, argvs, cfg = [], [], []           # cfg: (chiave, valore) da -c, variabili, clone -c, git config
+    cands, i, maybe = [], 0, False
+    while i < len(args):
+        t = args[i]
+        if t == "-c" and i + 1 < len(args):
+            k, _, v = args[i + 1].partition("=")
+            cfg.append((k, v))
+            i, maybe = i + 2, False
+            continue
+        if t == "--config-env" or t.startswith("--config-env="):
+            spec = t.split("=", 1)[1] if "=" in t else (args[i + 1] if i + 1 < len(args) else "")
+            key = spec.rpartition("=")[0]
+            if GIT_CODE_KEY_RE.match(key) or key.lower().startswith("alias.") or GIT_URL_REWRITE_RE.match(key):
+                raise Block(f"git --config-env {spec[:60]}: {key} è un comando che git lancia e il suo valore viene da "
+                            "una variabile che l'hook non vede (variabili protette, venv-rea; regola 9)")
+            i, maybe = i + (1 if "=" in t else 2), False
+            continue
+        if t in GIT_VALUE_OPTS:
+            i, maybe = i + 2, False
+            continue
+        if t.startswith("-"):
+            maybe = "=" not in t and t not in GIT_BOOL_OPTS
+            i += 1
+            continue
+        if maybe:                                 # git --opzione-nuova X rebase …: X forse è il sottocomando
+            cands.append(i)
+            i, maybe = i + 1, False
+            continue
+        break
+    cands.append(i)
+    subs = [(args[j], args[j + 1:]) for j in cands if j < len(args)]
+    gcp = str(cmd_env.get("GIT_CONFIG_PARAMETERS") or "")
+    if gcp:
+        try:
+            for p in shlex.split(gcp):
+                k, _, v = p.partition("=")
+                cfg.append((k, v))
+        except ValueError:
+            codes.append(("GIT_CONFIG_PARAMETERS", gcp))
+    for name in sorted(cmd_env):
+        m = re.fullmatch(r"GIT_CONFIG_KEY_(\d+)", name)
+        if m:
+            cfg.append((str(cmd_env[name]), str(cmd_env.get(f"GIT_CONFIG_VALUE_{m.group(1)}", ""))))
+    for name in GIT_CODE_ENV:
+        if cmd_env.get(name):
+            codes.append((name, str(cmd_env[name])))
+    for sub, rest in subs:
+        if sub == "clone":
+            for k, t in enumerate(rest):
+                if t in ("-c", "--config") and k + 1 < len(rest):
+                    cfg.append(tuple(rest[k + 1].partition("=")[::2]))
+                elif t.startswith("--config="):
+                    cfg.append(tuple(t[9:].partition("=")[::2]))
+        if sub == "config" and not any(t in GIT_CONFIG_READS or t.startswith(("--get", "--unset")) for t in rest):
+            pos, k = [], 0
+            while k < len(rest):
+                t = rest[k]
+                if t in GIT_CONFIG_VALUE_OPTS:
+                    k += 2
+                    continue
+                if not t.startswith("-"):
+                    pos.append(t)
+                k += 1
+            if pos[:1] == ["set"]:
+                pos = pos[1:]
+            if len(pos) >= 2:
+                cfg.append((pos[0], pos[1]))
+    for k, v in cfg:
+        check_env_raw_text(v)                     # ogni valore: anche le chiavi che il guard non conosce
+        low = k.lower()
+        rw = GIT_URL_REWRITE_RE.match(k)
+        if low.startswith("alias."):
+            name = k.split(".", 1)[1].lower()
+            inv = [rest for sub, rest in subs if sub.lower() == name]    # git <alias> …: gli argomenti dopo
+            if v.startswith("!"):
+                codes.append((f"alias {name}", v[1:] + (" " + shlex.join(inv[0]) if inv and inv[0] else "")))
+                continue
+            try:
+                words = shlex.split(v)
+            except ValueError:
+                codes.append((f"alias {name}", v))
+                continue
+            # git <alias> … = git <valore> … (le altre -c si controllano qui)
+            argvs.append((f"alias {name}", ["git"] + words + (inv[0] if inv else [])))
+        elif GIT_CODE_KEY_RE.match(k):
+            codes.append((k, v))
+        elif rw and rw.group(1).lower().startswith("ext::"):
+            argvs.append((f"{k} (ext::)", _git_ext(rw.group(1))))
+    for t in args:
+        if t.lower().startswith("ext::"):
+            argvs.append(("ext::", _git_ext(t)))
+    for sub, rest in subs:
+        if sub == "rebase":
+            codes += [("rebase --exec", v) for v in _git_opt_values(rest, {"--exec"}, "x", "iqvnfmk")]
+        elif sub == "bisect" and rest[:1] == ["run"] and len(rest) > 1:
+            argvs.append(("bisect run", rest[1:]))
+            codes.append(("bisect run", " ".join(rest[1:])))       # git più vecchi: argv uniti e passati a una shell
+        elif sub == "submodule":
+            k = 0
+            while k < len(rest) and rest[k] != "foreach":
+                k += 1
+            cmd = rest[k + 1:]
+            while cmd and cmd[0].startswith("-"):
+                cmd = cmd[1:]
+            if cmd:
+                codes.append(("submodule foreach", cmd[0]))
+                if len(cmd) > 1:
+                    argvs.append(("submodule foreach", cmd))
+        elif sub == "filter-branch":
+            codes += [(f"filter-branch {t}", rest[k + 1]) for k, t in enumerate(rest)
+                      if t in GIT_FILTER_OPTS and k + 1 < len(rest)]
+        elif sub == "difftool":
+            codes += [("difftool --extcmd", v) for v in _git_opt_values(rest, {"--extcmd"}, "x", "dyg")]
+        elif sub in GIT_TRANSPORT:
+            codes += [(f"{sub} --upload-pack/--receive-pack/--exec", v) for v in _git_opt_values(
+                rest, {"--upload-pack", "--receive-pack", "--exec"}, "u" if sub in ("clone", "ls-remote") else "",
+                "lsqvn" if sub == "clone" else "")]
+    return codes, argvs
 
 
 PROTECTED_MSG = ("queste variabili spostano home, studio, data dir, configurazione, vault, segreti o ffmpeg (o fanno "
@@ -3233,6 +3612,12 @@ def codex_walk(cmd, state, depth=0):
                 for sub in find_exec_argvs(args):
                     deeper(depth, "find -exec")
                     codex_walk(shlex.join(sub), state, depth + 1)
+            if exe == "git":                  # i comandi che git lancia (git_runs): anche lì C2 e C3
+                codes, argvs = git_runs(args, core(c["argv"], {})[1])
+                for what, script in codes + [(w, shlex.join(x)) for w, x in argvs if x]:
+                    if script.strip():
+                        deeper(depth, f"git ({what})")
+                        codex_walk(script, state, depth + 1)
 
 
 def codex_walk_bodies(bodies, state, depth):
@@ -3292,20 +3677,22 @@ def codex_c4(text, cwd):
     except Exception:  # già deciso dal passaggio normale (o testo non analizzabile: c'è il controllo prudente)
         pass
     finally:
-        found = [(pth, raw, what) for pth, raw, what in TARGETS if pth == SENTINEL or pth.startswith(SENTINEL + "/")]
+        found = [t for t in TARGETS if t[0] == SENTINEL or t[0].startswith(SENTINEL + "/")]
         TARGETS = None
-    for pth, raw, what in found:
-        c4_check(pth, raw, what)
+    for pth, raw, what, maybe in found:
+        c4_check(pth, raw, what, vault_any=not maybe)
 
 
-def c4_check(pth, raw, what, destructive=None):
+def c4_check(pth, raw, what, destructive=None, vault_any=True):
+    """vault_any=False: bersaglio di un controllo speculativo (un argomento di un comando sconosciuto letto come
+    comando, check_wrapped): solo la prima parte di C4 (src/, .mp4/.mov, glob), non «ogni scrittura relativa»."""
     if destructive is None:
         destructive = what not in ("touch", "mkdir")
     if destructive and (re.search(r"(^|/)src(/|$)", pth) or re.search(r"\.(mp4|mov)$", pth, re.I) or GLOB.search(raw)):
         raise Block(f"{what} su un percorso relativo ({raw}) senza un `cd /percorso/assoluto` prima: in Codex l'hook "
                     "non sa da quale cartella parte il comando (regola C4). Usa un percorso assoluto o "
                     "`cd /percorso && …`")
-    if VAULT:
+    if VAULT and vault_any:
         raise Block(f"{what} su un percorso relativo ({raw}) con un vault configurato: in Codex l'hook non sa da quale "
                     "cartella parte il comando (regola C4). Usa un percorso assoluto o `cd /percorso && …`")
 
@@ -4238,6 +4625,207 @@ SELFTEST_CODEX_SUBST = [
 ]
 
 
+# Chiusura (R3-ENV-1): comandi che il guard non conosce e che ne lanciano un altro (arch, xcrun, script, coproc…),
+# senza elencarli: NOME=… protetto, -u NOME o unset NOME tra gli argomenti, e il resto da un comando con regole in poi
+# controllato come comando annidato. Tutte le forme di verify3 (v3_wrap, cp_e2e) e i comandi che devono passare.
+NOTA = f"{TEST_VAULT}/Archivio/nota.md"
+SELFTEST_R4 = [
+    (True, f"coproc {RD}/venv-rea/bin/python -c \"import rea_video\""),                     # w01
+    (True, "coproc rea-video survey ~/youtube-studio/media/talking_it.mp4"),                # w02
+    (True, f"coproc ln \"{NOTA}\" {RS}/report.md"),                                         # w03
+    (True, f"coproc rm \"{NOTA}\""),                                                        # w04
+    (True, f"coproc cp -R {RD}/venv-rea /tmp/vr"),                                          # w05
+    (True, f"arch -arm64 {RD}/venv-rea/bin/python -c \"import rea_video\""),                # w06
+    (True, f"arch -arm64 ln \"{NOTA}\" {RS}/report.md"),                                    # w07
+    (True, f"arch -arm64 rm \"{NOTA}\""),                                                   # w08
+    (True, f"xcrun {RD}/venv-rea/bin/python -c \"import rea_video\""),                      # w09
+    (True, f"xcrun ln \"{NOTA}\" {RS}/report.md"),                                          # w10
+    (True, f"script -q /dev/null {RD}/venv-rea/bin/python -c \"import rea_video\""),        # w11
+    (True, f"script -q /dev/null ln \"{NOTA}\" {RS}/report.md"),                            # w12
+    (True, "arch -arm64 bash -c \"HOME=/tmp/h yt-reverse status\""),                        # w13
+    (True, f"arch -arm64 cp -R {RD}/venv-rea /tmp/vr"),                                     # w14
+    (True, "coproc YT_CONFIG=/tmp/vuoto.yaml YT_STUDIO=/tmp/pv yt-reverse survey /tmp/m/a.mp4 -o /tmp/pv/x; cat <&p"),
+    (True, "arch -arm64 env YT_CONFIG=/tmp/vuoto.yaml YT_STUDIO=/tmp/pv yt-reverse survey /tmp/m/a.mp4 -o /tmp/pv/x"),
+    (True, "YT_CONFIG=/tmp/vuoto.yaml YT_STUDIO=/tmp/pv yt-reverse survey /tmp/m/a.mp4 -o /tmp/pv/x"),   # c1–c3
+    (True, "coproc HOME=/tmp/h yt-reverse status"),
+    (True, "coproc env HOME=/tmp/h yt-reverse status"),
+    (True, "coproc { HOME=/tmp/h yt-reverse status; }"),
+    (True, "coproc X { HOME=/tmp/h yt-reverse status; }"),
+    (True, "coproc YT_VAULT= yt-reverse status"),
+    (True, "coproc export HOME=/tmp/h"),
+    (True, "xcrun env HOME=/tmp/h yt-reverse status"),
+    (True, "arch -arm64 env HOME=/tmp/h yt-reverse status"),
+    (True, "script -q /dev/null env HOME=/tmp/h yt-reverse status"),
+    (True, "arch -arm64 env -u HOME yt-reverse status"),
+    (True, "arch -arm64 env --unset=YT_CONFIG yt-reverse status"),
+    (True, "coproc unset YT_VAULT"),
+    (True, "lanciatore -u HOME yt-reverse status"),                                        # un lanciatore qualsiasi
+    (True, "lanciatore --unset YT_CONFIG yt-reverse status"),
+    (True, "lanciatore -uHOME yt-reverse status"),
+    (True, "coproc {HOME,X}=/tmp/h yt-reverse status"),                                    # graffe, $'…', apici
+    (True, "coproc $'HOME'=/tmp/h yt-reverse status"),
+    (True, "coproc \"HO\"ME=/tmp/h yt-reverse status"),
+    (True, "a=HOME=/tmp/h; coproc $a yt-reverse status"),
+    (True, "nice -n 5 arch -arm64 env HOME=/tmp/h yt-reverse status"),
+    (True, f"arch -arm64 sh -c 'ln \"{NOTA}\" {RS}/x.md'"),
+    (True, "ssh localhost HOME=/tmp/h yt-reverse status"),
+    (False, "make -C ~/repo ENV=dev"),                                                      # passano
+    (False, "echo HOME=/tmp/h"),
+    (False, "printf '%s\\n' HOME=/tmp/h YT_CONFIG=x"),
+    (False, "grep -rn HOME= ~/youtube-studio/work/canale-prova/ep01/notes.md"),
+    (False, "rg -n 'YT_VAULT=' ~/youtube-studio"),
+    (False, "awk -F= '$1 == \"HOME\" {print $2}' ~/.profile"),
+    (False, "sed -n 's/^HOME=//p' ~/.profile"),
+    (False, "test HOME=x = HOME=x"),
+    (False, "arch -arm64 yt-doctor --json"),
+    (False, "xcrun --find ffmpeg"),
+    (False, "arch -arm64 python3 tool.py ~/youtube-studio/work/canale-prova/ep01/edit/edl.json"),
+    (False, "which python3 ffmpeg ln rm"),
+    (False, "pkill -f rea-video"),
+    (False, "brew install ffmpeg git"),
+    (False, "brew install --cask kdenlive"),
+    (False, "npm install --save-exact -D playwright@1.2.3"),
+    (False, "brew install python3 node perl ruby tar zip unzip curl wget"),           # nessuna catena oltre NEST_MAX
+    (False, "python3 -c \"HOME=__import__('os').path.expanduser('~'); print(HOME)\""),   # codice: variabile di python
+    (True, "arch -arm64 python3 -m lanciatore HOME=/tmp/h yt-reverse status"),
+    (True, "arch -arm64 bash <<'EOF'\nHOME=/tmp/h yt-reverse status\nEOF"),        # here-doc letto da una shell
+    (True, "coproc bash <<'EOF'\nHOME=/tmp/h yt-reverse status\nEOF"),
+    (True, f"xcrun sh <<'EOF'\nln \"{NOTA}\" {RS}/x.md\nEOF"),
+    (True, "arch -d YT_CONFIG yt-reverse status"),                                  # opzione e nome nudo
+    (True, "arch -e HOME=/tmp/h yt-reverse status"),
+    (False, "printenv HOME"),
+    (False, "bash <<'EOF'\nyt-doctor --json\nEOF"),
+    (True, "echo 'HOME=/tmp/h yt-reverse status' | arch -arm64 bash"),             # pipe verso una shell più avanti
+    (True, "echo 'HOME=/tmp/h yt-reverse status' | coproc bash"),
+    (True, "arch -arm64 bash <<< 'HOME=/tmp/h yt-reverse status'"),
+    (False, "yt-config --get studio_dir | arch -arm64 cat"),
+    (False, "ffmpeg -i in.mp4 -f tee -map 0 '[f=mp4]out.mp4'"),
+    (False, "git commit -m \"fix: ENV = prod\""),
+    (False, "script -q /dev/null yt-doctor --json"),
+    (False, "caffeinate -i yt-edl-render ~/youtube-studio/work/canale-prova/ep01 --deliver"),
+]
+SELFTEST_CODEX_R4 = [
+    (True, "Bash", "coproc <DATA>/venv-rea/bin/python -c \"import rea_video\"", HOME),
+    (True, "Bash", "coproc rea-video survey /tmp/m/a.mp4", HOME),
+    (True, "Bash", f"coproc ln \"{NOTA}\" /tmp/report.md", HOME),
+    (True, "Bash", f"coproc rm \"{NOTA}\"", HOME),
+    (True, "Bash", "coproc cp -R <DATA>/venv-rea /tmp/vr", HOME),
+    (True, "Bash", "arch -arm64 <DATA>/venv-rea/bin/python -c \"import rea_video\"", HOME),
+    (True, "Bash", f"arch -arm64 ln \"{NOTA}\" /tmp/report.md", HOME),
+    (True, "Bash", f"arch -arm64 rm \"{NOTA}\"", HOME),
+    (True, "Bash", "xcrun <DATA>/venv-rea/bin/python -c \"import rea_video\"", HOME),
+    (True, "Bash", f"xcrun ln \"{NOTA}\" /tmp/report.md", HOME),
+    (True, "Bash", "script -q /dev/null <DATA>/venv-rea/bin/python -c \"import rea_video\"", HOME),
+    (True, "Bash", f"script -q /dev/null ln \"{NOTA}\" /tmp/report.md", HOME),
+    (True, "Bash", "arch -arm64 bash -c \"HOME=/tmp/h yt-reverse status\"", HOME),
+    (True, "Bash", "arch -arm64 cp -R <DATA>/venv-rea /tmp/vr", HOME),
+    (True, "Bash", "coproc YT_CONFIG=/tmp/vuoto.yaml YT_STUDIO=/tmp/pv yt-reverse survey /tmp/m/a.mp4 -o /tmp/x",
+     HOME),
+    (True, "Bash", "arch -arm64 env YT_CONFIG=/tmp/vuoto.yaml YT_STUDIO=/tmp/pv yt-reverse survey /tmp/m/a.mp4", HOME),
+    (True, "Bash", "coproc HOME=/tmp/h yt-reverse status", HOME),
+    (True, "Bash", "coproc { HOME=/tmp/h yt-reverse status; }", HOME),
+    (True, "Bash", "coproc export HOME=/tmp/h", HOME),
+    (True, "Bash", "xcrun env HOME=/tmp/h yt-reverse status", HOME),
+    (True, "Bash", "arch -arm64 env -u HOME yt-reverse status", HOME),
+    (True, "Bash", "coproc unset YT_VAULT", HOME),
+    (True, "Bash", "coproc {HOME,X}=/tmp/h yt-reverse status", HOME),
+    (True, "Bash", "arch -arm64 bash <<'EOF'\nHOME=/tmp/h yt-reverse status\nEOF", HOME),
+    (True, "Bash", "arch -d YT_CONFIG yt-reverse status", HOME),
+    (True, "Bash", "echo 'HOME=/tmp/h yt-reverse status' | arch -arm64 bash", HOME),
+    (False, "Bash", "printenv HOME", HOME),
+    (False, "Bash", "make -C ~/repo ENV=dev", HOME),
+    (False, "Bash", "echo HOME=/tmp/h", HOME),
+    (False, "Bash", "arch -arm64 yt-doctor --json", HOME),
+    (False, "Bash", "xcrun --find ffmpeg", HOME),
+    (False, "Bash", "which python3 ffmpeg ln rm", HOME),
+    (False, "Bash", "brew install ffmpeg git", HOME),
+    (False, "Bash", "brew install --cask kdenlive", HOME),
+    (False, "Bash", "npm install --save-exact -D playwright@1.2.3", HOME),
+    (False, "Bash", "ffmpeg -i in.mp4 -f tee -map 0 '[f=mp4]out.mp4'", HOME),
+]
+GX = "YT_CONFIG=/tmp/vuoto.yaml YT_STUDIO=/tmp/pv yt-reverse survey /tmp/m/a.mp4 -o /tmp/pv/x"   # CL1-GITRUN-1
+GH = "HOME=/tmp/h yt-reverse status"
+SELFTEST_R5 = [
+    (True, f"git -C /tmp/repo rebase --exec '{GX}' --root"),                               # g1–g5
+    (True, f"git -C /tmp/repo -c core.pager='{GX}; cat' log"),
+    (True, f"git -C /tmp/repo bisect run sh -c '{GX}'"),
+    (True, f"git -C /tmp/repo submodule foreach '{GX}'"),
+    (True, f"git -C /tmp/repo -c alias.zz='!{GX}' zz"),
+    (True, f"git rebase -x '{GH}' main"),                                                   # rebase --exec
+    (True, f"git rebase '-x{GH}' main"),
+    (True, f"git rebase -ix '{GH}' main"),
+    (True, f"git rebase --ex='{GH}' main"),
+    (True, f"git -c sequence.editor='{GH}' rebase -i main"),                               # chiavi che sono comandi
+    (True, f"git -c Alias.ZZ='!{GH}' zz"),
+    (True, f"git -c core.sshCommand='{GH}' fetch"),
+    (True, f"git -c diff.external='{GH}' diff"),
+    (True, f"git -c credential.helper='!{GH}' fetch"),
+    (True, f"GIT_PAGER='{GH}' git log"),                                                    # variabili
+    (True, f"EDITOR='{GH}' git commit"),
+    (True, f"export GIT_SEQUENCE_EDITOR='{GH}'; git rebase -i main"),
+    (True, f"GIT_CONFIG_PARAMETERS=\"'core.pager={GH}'\" git log"),
+    (True, f"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0='{GH}' git log"),
+    (True, "git --config-env=core.pager=X log"),
+    (True, f"git config alias.zz '!{GH}'"),                                                 # git config
+    (True, f"git config --global core.editor '{GH}'"),
+    (True, "git -c alias.p=push p origin main"),                                           # alias senza !
+    (True, "git config alias.p push"),
+    (True, f"git filter-branch --env-filter '{GH}' HEAD"),                                 # altri lanciatori
+    (True, f"git filter-branch --tree-filter 'rm \"{NOTA}\"' HEAD"),
+    (True, f"git difftool -x '{GH}' HEAD~1"),
+    (True, f"git clone -u '{GH}' /tmp/r /tmp/c"),
+    (True, f"git clone -c core.sshCommand='{GH}' ssh://h/x"),
+    (True, "git -c protocol.ext.allow=always ls-remote 'ext::env HOME=/tmp/h yt-reverse status'"),
+    (True, f"git bisect run env {GH}"),
+    (True, f"git submodule foreach env {GH}"),
+    (True, f"git rebase --exec 'rm \"{NOTA}\"' main"),                                      # vault, rea, $(…)
+    (True, f"git rebase --exec 'ln \"{NOTA}\" {RS}/report.md' main"),
+    (True, f"git rebase --exec '{RD}/venv-rea/bin/python -c \"import rea_video\"' main"),
+    (True, "git rebase --exec \"$(cat cmd.txt)\" main"),
+    (True, f"bash -c \"git rebase --exec '{GH}' main\""),
+    (True, f"git --attr-source HEAD rebase --exec '{GH}' main"),                       # opzioni globali con valore
+    (True, f"git --shallow-file x -c core.pager='{GH}' log"),
+    (True, f"git --opzione-futura X rebase --exec '{GH}' main"),                       # opzione sconosciuta
+    (True, "git --attr-source HEAD push origin main"),
+    (False, "git commit -m \"fix: ENV = prod\""),                                           # passano
+    (False, "git rebase --exec 'make test' main"),
+    (False, "git rebase -x \"npm test\" main"),
+    (False, "git -c core.pager=cat log -1"),
+    (False, "GIT_EDITOR=true git rebase --continue"),
+    (False, "git -c user.name=x commit -m y"),
+    (False, "git bisect run make test"),
+    (False, "git submodule foreach 'git checkout main && git pull'"),
+    (False, "git -c alias.lg='log --oneline -5' lg"),
+    (False, "git config user.name \"Mario Rossi\""),
+    (False, "git config --global core.editor \"code --wait\""),
+    (False, "git -c sequence.editor=: rebase -i HEAD~3"),
+    (False, "GIT_PAGER='less -R' git log"),
+    (False, "git -c credential.helper=osxkeychain fetch"),
+    (False, "git filter-branch --msg-filter 'sed s/a/b/' HEAD"),
+    (False, "GIT_CONFIG_PARAMETERS=\"'alias.st=status'\" git st"),
+    (False, "git --no-pager log -1"),
+    (False, "git --attr-source HEAD log -1"),
+    (False, "git --opzione-futura X log -1"),
+]
+SELFTEST_CODEX_R5 = [
+    (True, "Bash", f"git -C /tmp/repo rebase --exec '{GX}' --root", HOME),
+    (True, "Bash", f"git -C /tmp/repo -c core.pager='{GX}; cat' log", HOME),
+    (True, "Bash", f"git -C /tmp/repo bisect run sh -c '{GX}'", HOME),
+    (True, "Bash", f"git -C /tmp/repo submodule foreach '{GX}'", HOME),
+    (True, "Bash", f"git -C /tmp/repo -c alias.zz='!{GX}' zz", HOME),
+    (True, "Bash", f"GIT_PAGER='{GH}' git log", HOME),
+    (True, "Bash", "git -c alias.p=push p origin main", HOME),
+    (True, "Bash", "git rebase --exec '<DATA>/venv-rea/bin/python -c \"import rea_video\"' main", HOME),
+    (True, "Bash", "git rebase --exec 'codex exec ciao' main", HOME),                       # C3 dentro git
+    (True, "Bash", "git submodule foreach bash", HOME),                                     # C2 dentro git
+    (True, "Bash", f"git --attr-source HEAD rebase --exec '{GH}' main", HOME),
+    (False, "Bash", "git commit -m \"fix: ENV = prod\"", HOME),
+    (False, "Bash", "git rebase --exec 'make test' main", HOME),
+    (False, "Bash", "git -c core.pager=cat log -1", HOME),
+    (False, "Bash", "GIT_EDITOR=true git rebase --continue", HOME),
+    (False, "Bash", "git bisect run make test", HOME),
+]
+
 def _case(want, cmd):
     try:
         decide({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": HOME})
@@ -4639,6 +5227,82 @@ def selftest():
                       + (f"\n        → {why[:160]}" if got else ""))
         finally:
             CODEX_PROTECT.clear()
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+    print("· chiusura (R3-ENV-1): NOME=… protetto, -u NOME, unset NOME tra gli argomenti di un comando sconosciuto; "
+          "il resto da un comando con regole controllato come annidato (arch, xcrun, script, coproc…); comandi che "
+          "passano")
+    set_paths(TEST_VAULT, TEST_STUDIO, TEST_ALLOWED)
+    set_rea_roots([os.path.expanduser(RD)])
+    for want, cmd in SELFTEST_R4:
+        total += 1
+        fails += not _case(want, cmd)
+    set_rea_roots([])
+    print("· chiusura (R3-ENV-1) nel thread acceso di Codex")
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = {k: os.environ.get(k) for k in ("GUARD_DATA", "GUARD_CODEX_DIR")}
+        os.environ["GUARD_DATA"] = os.path.join(tmp, "data")
+        os.environ["GUARD_CODEX_DIR"] = os.path.join(tmp, "guard")
+        try:
+            codex_paths(TEST_STUDIO)
+            set_paths(TEST_VAULT, TEST_STUDIO, TEST_ALLOWED)
+            set_rea_roots([os.environ["GUARD_DATA"]])
+            for want, tool, text, cwd in SELFTEST_CODEX_R4:
+                total += 1
+                text = text.replace("<DATA>", os.environ["GUARD_DATA"])
+                try:
+                    decide_codex({"tool_name": tool, "tool_input": {"command": text}, "cwd": cwd})
+                    got, why = False, ""
+                except Block as b:
+                    got, why = True, str(b)
+                ok = got == want
+                fails += not ok
+                print(f"{'ok ' if ok else 'ERR'} {'BLOCCA' if got else 'passa '}  {tool:11} {text[:76]!r}"
+                      + (f"\n        → {why[:160]}" if got else ""))
+        finally:
+            CODEX_PROTECT.clear()
+            set_rea_roots([])
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+    print("· chiusura (CL1-GITRUN-1): i comandi che git lancia (rebase --exec, alias con !, core.pager, editor, "
+          "bisect run, submodule foreach, filter-branch, difftool -x, upload-pack, ext::, GIT_PAGER/GIT_EDITOR…) "
+          "controllati come bash -c; alias senza ! come git <valore>; comandi git che passano")
+    set_paths(TEST_VAULT, TEST_STUDIO, TEST_ALLOWED)
+    set_rea_roots([os.path.expanduser(RD)])
+    for want, cmd in SELFTEST_R5:
+        total += 1
+        fails += not _case(want, cmd)
+    set_rea_roots([])
+    print("· chiusura (CL1-GITRUN-1) nel thread acceso di Codex (anche C2 e C3 dentro i comandi di git)")
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = {k: os.environ.get(k) for k in ("GUARD_DATA", "GUARD_CODEX_DIR")}
+        os.environ["GUARD_DATA"] = os.path.join(tmp, "data")
+        os.environ["GUARD_CODEX_DIR"] = os.path.join(tmp, "guard")
+        try:
+            codex_paths(TEST_STUDIO)
+            set_paths(TEST_VAULT, TEST_STUDIO, TEST_ALLOWED)
+            set_rea_roots([os.environ["GUARD_DATA"]])
+            for want, tool, text, cwd in SELFTEST_CODEX_R5:
+                total += 1
+                text = text.replace("<DATA>", os.environ["GUARD_DATA"])
+                try:
+                    decide_codex({"tool_name": tool, "tool_input": {"command": text}, "cwd": cwd})
+                    got, why = False, ""
+                except Block as b:
+                    got, why = True, str(b)
+                ok = got == want
+                fails += not ok
+                print(f"{'ok ' if ok else 'ERR'} {'BLOCCA' if got else 'passa '}  {tool:11} {text[:76]!r}"
+                      + (f"\n        → {why[:160]}" if got else ""))
+        finally:
+            CODEX_PROTECT.clear()
+            set_rea_roots([])
             for k, v in saved.items():
                 if v is None:
                     os.environ.pop(k, None)
