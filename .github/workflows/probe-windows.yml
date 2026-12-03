@@ -1,0 +1,679 @@
+# Throwaway probe: empirical facts about native Windows for YouTube Producer (no WSL).
+# Branch probe/windows-2026-12 only. Never merged. No secrets, no API keys, nothing uploaded anywhere
+# except the probe log artifact of this run.
+name: probe-windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["probe/windows-2026-12"]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      DISABLE_AUTOUPDATER: "1"
+      DISABLE_TELEMETRY: "1"
+      DISABLE_ERROR_REPORTING: "1"
+      GIT_TERMINAL_PROMPT: "0"
+      GCM_INTERACTIVE: "never"
+    steps:
+      - name: "00 init probe dir and helpers"
+        shell: bash
+        continue-on-error: true
+        run: |
+          set +e +o pipefail
+          TU="$(cygpath -u "$RUNNER_TEMP")"
+          mkdir -p "$TU/probe/raw" "$TU/ptools" "$TU/hookmarkers" "$TU/work"
+          echo "PROBE=$RUNNER_TEMP\\probe" >> "$GITHUB_ENV"
+          : > "$TU/ptools/empty.txt"
+          MK="$(cygpath -m "$RUNNER_TEMP")/hookmarkers"
+
+          # ---- inspect.sh <tree> <label>: symlink/plain file, first 80 bytes, CR counts
+          cat > "$TU/ptools/inspect.sh" <<'EOF'
+          #!/bin/bash
+          d="$1"; label="$2"
+          echo "======== INSPECT $label :: $d"
+          for f in plugins/youtube/bin/yt-config plugins/youtube/scripts/yt/bin/yt-config; do
+            p="$d/$f"
+            echo "--- $f"
+            if [ ! -e "$p" ] && [ ! -L "$p" ]; then echo "MISSING"; continue; fi
+            if [ -L "$p" ]; then echo "test_-L=yes readlink=$(readlink "$p")"; else echo "test_-L=no"; fi
+            echo "stat: $(stat -c 'type=%F size=%s' "$p" 2>&1)"
+            ls -la "$p"
+            echo "first 80 bytes (od -A d -t x1z):"
+            head -c 80 "$p" | od -A d -t x1z -v
+          done
+          for f in plugins/youtube/scripts/yt/bin/_run plugins/youtube/scripts/yt/bin/guard.sh plugins/youtube/scripts/yt/bin/session-hint.sh plugins/youtube/scripts/yt/bin/_paths.sh plugins/youtube/hooks/hooks.json; do
+            p="$d/$f"
+            if [ -f "$p" ]; then
+              echo "EOL $f: CR=$(tr -cd '\r' < "$p" | wc -c) LF=$(tr -cd '\n' < "$p" | wc -c) size=$(stat -c %s "$p")"
+            else
+              echo "EOL $f: MISSING"
+            fi
+          done
+          echo "find -type l under plugins/: $(find "$d/plugins" -type l 2>/dev/null | wc -l)"
+          echo "regular files directly in plugins/youtube/bin: $(find "$d/plugins/youtube/bin" -maxdepth 1 -type f 2>/dev/null | wc -l)"
+          if [ -d "$d/.git" ]; then
+            echo "git local core.*:"; git -C "$d" config --local --get-regexp '^core\.' 2>&1
+            echo "git ls-files --eol:"; git -C "$d" ls-files --eol plugins/youtube/scripts/yt/bin/_run plugins/youtube/scripts/yt/bin/guard.sh plugins/youtube/bin/yt-config 2>&1
+            echo "git status --short (first 10):"; git -C "$d" status --short 2>&1 | head -10
+          fi
+          EOF
+
+          # ---- inspect.ps1 <tree> <label>: PowerShell view (LinkType, reparse point)
+          cat > "$TU/ptools/inspect.ps1" <<'EOF'
+          param([string]$d, [string]$label)
+          "======== PS-INSPECT $label :: $d"
+          foreach ($f in 'plugins\youtube\bin\yt-config','plugins\youtube\scripts\yt\bin\yt-config','plugins\youtube\scripts\yt\bin\_run') {
+            $p = Join-Path $d $f
+            $i = Get-Item -Force -LiteralPath $p -ErrorAction SilentlyContinue
+            if ($null -eq $i) { "$f : MISSING"; continue }
+            "$f : LinkType=[$($i.LinkType)] Target=[$($i.Target)] Attributes=[$($i.Attributes)] Length=$($i.Length)"
+            "  fsutil reparsepoint: " + ((fsutil reparsepoint query $p 2>&1 | Select-Object -First 3) -join ' | ')
+          }
+          EOF
+
+          # ---- lib.ps1: Invoke-Timed (hard timeout, stdin from empty file, raw output saved), Resolve-Claude
+          cat > "$TU/ptools/lib.ps1" <<'EOF'
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          function Invoke-Timed {
+            param([string]$Exe, [string[]]$ArgList = @(), [int]$Sec = 60, [string]$Tag = 'run', [string]$WorkDir = (Get-Location).Path, [int]$Show = 8000)
+            $raw = Join-Path $env:PROBE 'raw'
+            $o = Join-Path $raw "$Tag.out.txt"; $e = Join-Path $raw "$Tag.err.txt"
+            $empty = Join-Path $env:RUNNER_TEMP 'ptools\empty.txt'
+            ">>> [$Tag] $Exe $($ArgList -join ' ')   (timeout ${Sec}s, cwd $WorkDir)"
+            try {
+              $p = Start-Process -FilePath $Exe -ArgumentList $ArgList -WorkingDirectory $WorkDir -NoNewWindow -PassThru `
+                     -RedirectStandardOutput $o -RedirectStandardError $e -RedirectStandardInput $empty
+              $null = $p.Handle
+            } catch { "START-FAILED: $($_.Exception.Message)"; return }
+            if (-not $p.WaitForExit($Sec * 1000)) { try { $p.Kill($true) } catch {}; "TIMEOUT after ${Sec}s (killed)" }
+            "exit=$($p.ExitCode)"
+            $so = Get-Content -Raw -LiteralPath $o -ErrorAction SilentlyContinue
+            $se = Get-Content -Raw -LiteralPath $e -ErrorAction SilentlyContinue
+            if ($so) { "--- stdout ($($so.Length) chars)"; if ($so.Length -gt $Show) { $so.Substring(0, $Show) + "`n[...truncated, full in raw/$Tag.out.txt]" } else { $so } } else { "--- stdout: (empty)" }
+            if ($se) { "--- stderr ($($se.Length) chars)"; if ($se.Length -gt $Show) { $se.Substring(0, $Show) + "`n[...truncated, full in raw/$Tag.err.txt]" } else { $se } } else { "--- stderr: (empty)" }
+          }
+          function Resolve-Claude {
+            $n = Join-Path $env:USERPROFILE '.local\bin\claude.exe'
+            if (Test-Path $n) { return $n }
+            $c = Get-Command claude.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($c) { return $c.Source }
+            $pfx = (& npm config get prefix 2>$null)
+            if ($pfx) { $cmd = Join-Path ($pfx | Select-Object -First 1).Trim() 'claude.cmd'; if (Test-Path $cmd) { return $cmd } }
+            return $null
+          }
+          # Git Bash by explicit path (a bare "bash" in pwsh may resolve to C:\Windows\System32\bash.exe = WSL)
+          $GitBash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
+          function Invoke-Inspect([string]$Root, [string]$Label) {
+            & "$env:RUNNER_TEMP\ptools\inspect.ps1" $Root $Label
+            & $GitBash ((Join-Path $env:RUNNER_TEMP 'ptools\inspect.sh') -replace '\\','/') ($Root -replace '\\','/') $Label 2>&1
+          }
+          EOF
+
+          # ---- test plugin for SessionStart hooks (shell-agnostic markers)
+          HP="$TU/hookprobe"
+          mkdir -p "$HP/.claude-plugin" "$HP/plugins/hookprobe/.claude-plugin" "$HP/plugins/hookprobe/hooks"
+          cat > "$HP/.claude-plugin/marketplace.json" <<'EOF'
+          {
+            "name": "hookprobe-mkt",
+            "owner": { "name": "probe" },
+            "plugins": [
+              { "name": "hookprobe", "source": "./plugins/hookprobe", "description": "SessionStart hook probe" }
+            ]
+          }
+          EOF
+          cat > "$HP/plugins/hookprobe/.claude-plugin/plugin.json" <<'EOF'
+          { "name": "hookprobe", "version": "0.0.1", "description": "SessionStart hook probe", "author": { "name": "probe" } }
+          EOF
+          cat > "$HP/plugins/hookprobe/hooks/hooks.json" <<'EOF'
+          {
+            "hooks": {
+              "SessionStart": [
+                {
+                  "hooks": [
+                    { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/probe.js\" NODE", "timeout": 20 },
+                    { "type": "command", "command": "/bin/bash \"${CLAUDE_PLUGIN_ROOT}/probe.sh\" BINBASH", "timeout": 20 },
+                    { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/probe.sh\" BASH", "timeout": 20 },
+                    { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/probe.sh\" DIRECT", "timeout": 20 },
+                    { "type": "command", "command": "echo \"RAW dollar0=$0 SHELL=$SHELL bash=$BASH_VERSION comspec=%COMSPEC% ps=$PSVersionTable rootenv=$CLAUDE_PLUGIN_ROOT rootbrace=${CLAUDE_PLUGIN_ROOT} rootpct=%CLAUDE_PLUGIN_ROOT%\" > __MK__/raw.txt", "timeout": 20 }
+                  ]
+                }
+              ]
+            }
+          }
+          EOF
+          cat > "$HP/plugins/hookprobe/probe.sh" <<'EOF'
+          #!/bin/bash
+          tag="${1:-NOARG}"
+          out="__MK__/sh-$tag.txt"
+          {
+            echo "tag=$tag"
+            echo "dollar0=$0"
+            echo "BASH=$BASH BASH_VERSION=$BASH_VERSION"
+            echo "SHELL=${SHELL-<unset>} MSYSTEM=${MSYSTEM-<unset>}"
+            echo "CLAUDE_PLUGIN_ROOT=${CLAUDE_PLUGIN_ROOT-<unset>}"
+            echo "CLAUDE_PLUGIN_DATA=${CLAUDE_PLUGIN_DATA-<unset>}"
+            echo "CLAUDE_PROJECT_DIR=${CLAUDE_PROJECT_DIR-<unset>}"
+            echo "CLAUDE_ENV_FILE=${CLAUDE_ENV_FILE-<unset>}"
+            echo "cygpath_u_root=$(cygpath -u "${CLAUDE_PLUGIN_ROOT:-x}" 2>&1)"
+            echo "cygpath_w_root=$(cygpath -w "${CLAUDE_PLUGIN_ROOT:-x}" 2>&1)"
+            echo "PWD=$PWD HOME=$HOME"
+            echo "PATH=$PATH"
+            for t in bash sh python python3 py node git cygpath sqlite3 shasum; do echo "command -v $t => $(command -v $t 2>&1)"; done
+            echo "uname=$(uname -a)"
+            echo "CLAUDE* env names: $(env | sed -n 's/^\(CLAUDE[A-Za-z0-9_]*\)=.*/\1/p' | tr '\n' ' ')"
+            echo "--- stdin (hook input, max 3000 bytes)"
+            timeout 3 head -c 3000
+            echo
+          } > "$out" 2>&1
+          echo "hookprobe-sh $tag ok"
+          exit 0
+          EOF
+          cat > "$HP/plugins/hookprobe/probe.js" <<'EOF'
+          const fs = require('fs'); const cp = require('child_process');
+          const tag = process.argv[2] || 'NOARG';
+          const mk = '__MK__';
+          const keys = ['CLAUDE_PLUGIN_ROOT','CLAUDE_PLUGIN_DATA','CLAUDE_PROJECT_DIR','CLAUDE_ENV_FILE','CLAUDE_CONFIG_DIR','CLAUDE_CODE_GIT_BASH_PATH','SHELL','MSYSTEM','ComSpec','HOME','USERPROFILE','PATH','PATHEXT'];
+          const lines = ['tag=' + tag, 'argv=' + JSON.stringify(process.argv), 'execPath=' + process.execPath, 'cwd=' + process.cwd(), 'ppid=' + process.ppid];
+          for (const k of keys) lines.push(k + '=' + (process.env[k] === undefined ? '<unset>' : process.env[k]));
+          lines.push('CLAUDE* env names: ' + Object.keys(process.env).filter(k => /^CLAUDE/i.test(k)).join(' '));
+          try {
+            const ps = "$p=" + process.ppid + "; for($i=0;$i -lt 5;$i++){ $x = Get-CimInstance Win32_Process -Filter \"ProcessId=$p\"; if(-not $x){break}; $c=[string]$x.CommandLine; if($c.Length -gt 300){$c=$c.Substring(0,300)}; \"$($x.ProcessId) $($x.Name) :: $c\"; $p=$x.ParentProcessId }";
+            lines.push('--- parent chain (pid name :: commandline)');
+            lines.push(cp.execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 12000 }));
+          } catch (e) { lines.push('parent chain error: ' + e.message); }
+          let input = ''; let finished = false;
+          const done = () => { if (finished) return; finished = true; lines.push('--- stdin (max 3000)'); lines.push(input.slice(0, 3000)); fs.writeFileSync(mk + '/node-' + tag + '.txt', lines.join('\n') + '\n'); console.log('hookprobe-node ' + tag + ' ok'); process.exit(0); };
+          process.stdin.setEncoding('utf8');
+          process.stdin.on('data', d => { input += d; });
+          process.stdin.on('end', done);
+          setTimeout(done, 4000);
+          EOF
+          sed -i "s#__MK__#$MK#g" "$HP/plugins/hookprobe/hooks/hooks.json" "$HP/plugins/hookprobe/probe.sh" "$HP/plugins/hookprobe/probe.js"
+          echo "helpers written; marker dir = $MK"
+          ls -la "$TU/ptools" "$HP/plugins/hookprobe"
+          exit 0
+
+      - name: "01 sysinfo (before checkout)"
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . "$env:RUNNER_TEMP\ptools\lib.ps1"
+          & {
+            "### 01 SYSINFO"
+            "date_utc=$((Get-Date).ToUniversalTime().ToString('o'))"
+            "ImageOS=$env:ImageOS ImageVersion=$env:ImageVersion RUNNER_OS=$env:RUNNER_OS RUNNER_ARCH=$env:RUNNER_ARCH RUNNER_NAME=$env:RUNNER_NAME"
+            (Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture, ProductType | Format-List | Out-String).Trim()
+            "OSVersion=$([Environment]::OSVersion.VersionString)"
+            "PSVersion=$($PSVersionTable.PSVersion)"
+            "whoami=$(whoami)"
+            $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+            "is_admin=$(([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
+            "--- whoami /priv (SeCreateSymbolicLinkPrivilege line)"
+            (whoami /priv | Select-String -Pattern 'Symbolic' | Out-String).Trim()
+            "HOME=$env:HOME"
+            "USERPROFILE=$env:USERPROFILE"
+            "APPDATA=$env:APPDATA"
+            "LOCALAPPDATA=$env:LOCALAPPDATA"
+            "TEMP=$env:TEMP RUNNER_TEMP=$env:RUNNER_TEMP GITHUB_WORKSPACE=$env:GITHUB_WORKSPACE"
+            "ComSpec=$env:ComSpec SHELL=$env:SHELL"
+            "ANTHROPIC_API_KEY_set=$([bool]$env:ANTHROPIC_API_KEY) GEMINI_API_KEY_set=$([bool]$env:GEMINI_API_KEY) CLAUDE_CODE_OAUTH_TOKEN_set=$([bool]$env:CLAUDE_CODE_OAUTH_TOKEN)"
+            "--- LongPathsEnabled (HKLM\SYSTEM\CurrentControlSet\Control\FileSystem)"
+            "LongPathsEnabled=$((Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -ErrorAction SilentlyContinue).LongPathsEnabled)"
+            "--- Developer Mode (HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock)"
+            (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -ErrorAction SilentlyContinue | Select-Object AllowDevelopmentWithoutDevLicense, AllowAllTrustedApps | Format-List | Out-String).Trim()
+            "--- Execution policy"
+            (Get-ExecutionPolicy -List | Out-String).Trim()
+            "--- Code page"
+            (chcp | Out-String).Trim()
+          } *>&1 | Tee-Object -FilePath (Join-Path $env:PROBE '01-sysinfo.log')
+          exit 0
+
+      - name: "02 checkout (actions/checkout defaults)"
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: "03 git config + inspect default checkout"
+        shell: bash
+        continue-on-error: true
+        run: |
+          set +e +o pipefail
+          TU="$(cygpath -u "$RUNNER_TEMP")"; PU="$(cygpath -u "$PROBE")"; WU="$(cygpath -u "$GITHUB_WORKSPACE")"
+          main() {
+            echo "### 03 GIT CONFIG + DEFAULT CHECKOUT"
+            git --version
+            echo "--- git config --show-scope --show-origin -l (filtered: core.*, credential.helper; extraheader never printed)"
+            git config --show-scope --show-origin -l 2>&1 | grep -v -i extraheader | grep -i -E 'core\.|credential\.helper|init\.defaultbranch'
+            for k in core.symlinks core.autocrlf core.eol core.longpaths core.filemode; do
+              echo "effective(global/system) $k = [$(git config --get "$k" 2>/dev/null)]"
+            done
+            bash "$TU/ptools/inspect.sh" "$WU" "actions/checkout default"
+          }
+          main 2>&1 | tee "$PU/03-checkout.log"
+          exit 0
+
+      - name: "04 extra clones (plain default, pinned symlinks=false+autocrlf=true, pinned symlinks=true+autocrlf=false)"
+        shell: bash
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e +o pipefail
+          TU="$(cygpath -u "$RUNNER_TEMP")"; PU="$(cygpath -u "$PROBE")"
+          URL="https://github.com/$GITHUB_REPOSITORY.git"
+          CRED=(-c credential.helper= -c 'credential.helper=!gh auth git-credential')
+          main() {
+            echo "### 04 EXTRA CLONES (branch $GITHUB_REF_NAME)"
+            echo "--- clone-default: plain git clone, default config"
+            git "${CRED[@]}" clone --quiet --branch "$GITHUB_REF_NAME" "$URL" "$TU/clone-default" 2>&1; echo "exit=$?"
+            echo "--- clone-win11default: -c core.symlinks=false -c core.autocrlf=true (Git for Windows installer defaults)"
+            git "${CRED[@]}" clone --quiet --branch "$GITHUB_REF_NAME" -c core.symlinks=false -c core.autocrlf=true "$URL" "$TU/clone-win11default" 2>&1; echo "exit=$?"
+            echo "--- clone-symlinks: -c core.symlinks=true -c core.autocrlf=false"
+            git "${CRED[@]}" clone --quiet --branch "$GITHUB_REF_NAME" -c core.symlinks=true -c core.autocrlf=false "$URL" "$TU/clone-symlinks" 2>&1; echo "exit=$?"
+            for c in clone-default clone-win11default clone-symlinks; do bash "$TU/ptools/inspect.sh" "$TU/$c" "$c"; done
+          }
+          main 2>&1 | tee "$PU/04-clones.log"
+          exit 0
+
+      - name: "05 PowerShell view of the four trees"
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . "$env:RUNNER_TEMP\ptools\lib.ps1"
+          & {
+            "### 05 PS VIEW (LinkType / reparse point)"
+            & "$env:RUNNER_TEMP\ptools\inspect.ps1" $env:GITHUB_WORKSPACE 'actions/checkout default'
+            foreach ($c in 'clone-default','clone-win11default','clone-symlinks') { & "$env:RUNNER_TEMP\ptools\inspect.ps1" (Join-Path $env:RUNNER_TEMP $c) $c }
+          } *>&1 | Tee-Object -FilePath (Join-Path $env:PROBE '05-psview.log')
+          exit 0
+
+      - name: "06 tools present (pwsh view, before setup-python)"
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          . "$env:RUNNER_TEMP\ptools\lib.ps1"
+          & {
+            "### 06 TOOLS (pwsh, runner defaults)"
+            foreach ($t in 'bash','sh','git','python','python3','py','uv','uvx','node','npm','npx','ffmpeg','ffprobe','winget','choco','scoop','jq','yt-dlp','gh','sqlite3','curl','tar','7z','wsl','swift','claude') {
+              $w = @(where.exe $t 2>$null)
+              "where $t => " + ($(if ($w.Count) { $w -join ' ; ' } else { '<not found>' }))
+            }
+            "--- versions"
+            $i = 0
+            foreach ($b in @(where.exe bash 2>$null)) { $i++; Invoke-Timed $b @('--version') 20 "06-bash-$i" -Show 300 }
+            "git: $(git --version 2>&1)"
+            "python: $(python --version 2>&1)"
+            foreach ($p3 in @(where.exe python3 2>$null)) { if ($p3 -like '*WindowsApps*') { "python3 [$p3]: Store alias, not executed" } else { Invoke-Timed $p3 @('--version') 20 '06-python3' -Show 300 } }
+            "py -0p:"; (py -0p 2>&1 | Out-String).Trim()
+            "uv: $(uv --version 2>&1)"
+            "node: $(node -v 2>&1)  npm: $(npm -v 2>&1)  npx: $(npx -v 2>&1)"
+            "ffmpeg: $((ffmpeg -hide_banner -version 2>&1 | Select-Object -First 1) -join '')"
+            "choco: $(choco --version 2>&1)"
+            "scoop: $(scoop --version 2>&1 | Select-Object -First 1)"
+            "jq: $(jq --version 2>&1)"
+            "yt-dlp: $(yt-dlp --version 2>&1)"
+            "gh: $((gh --version 2>&1 | Select-Object -First 1) -join '')"
+            "sqlite3: $(sqlite3 -version 2>&1)"
+            "--- winget --version (non-interactive, 60s timeout)"
+            $wg = Get-Command winget.exe -ErrorAction SilentlyContinue
+            if ($wg) { Invoke-Timed $wg.Source @('--version') 60 'winget-version' } else { "winget not on PATH" }
+            "--- browsers"
+            foreach ($b in 'C:\Program Files\Google\Chrome\Application\chrome.exe','C:\Program Files (x86)\Google\Chrome\Application\chrome.exe','C:\Program Files\Microsoft\Edge\Application\msedge.exe','C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe') {
+              "$b exists=$(Test-Path -LiteralPath $b)" + $(if (Test-Path -LiteralPath $b) { " version=$((Get-Item -LiteralPath $b).VersionInfo.ProductVersion)" } else { '' })
+            }
+            "--- ffmpeg encoders/filters (if present)"
+            if (Get-Command ffmpeg -ErrorAction SilentlyContinue) {
+              (ffmpeg -hide_banner -encoders 2>&1 | Select-String -Pattern '264|265|hevc|aac' | Out-String).Trim()
+              (ffmpeg -hide_banner -filters 2>&1 | Select-String -Pattern 'subtitles|\bass\b|drawtext' | Out-String).Trim()
+            } else { "ffmpeg not present on runner image" }
+          } *>&1 | Tee-Object -FilePath (Join-Path $env:PROBE '06-tools-pwsh.log')
+          exit 0
+
+      - name: "07 tools (Git Bash view)"
+        shell: bash
+        continue-on-error: true
+        run: |
+          set +e +o pipefail
+          PU="$(cygpath -u "$PROBE")"
+          main() {
+            echo "### 07 TOOLS (Git Bash)"
+            echo "BASH=$BASH BASH_VERSION=$BASH_VERSION MSYSTEM=$MSYSTEM SHELL=${SHELL-<unset>} HOME=$HOME"
+            echo "uname -a: $(uname -a)"
+            echo "/bin/bash: $(ls -la /bin/bash 2>&1) -> $(cygpath -w /bin/bash 2>&1) ; $(/bin/bash --version 2>&1 | head -1)"
+            echo "/usr/bin/python3 exists? $([ -e /usr/bin/python3 ] && echo yes || echo no)"
+            for t in bash sh python python3 py uv node npm npx ffmpeg jq yt-dlp sqlite3 shasum sha256sum readlink cygpath od perl timeout sed awk file winpty; do
+              echo "command -v $t => $(command -v $t 2>&1 || echo '<not found>')"
+            done
+            echo "PATH=$PATH"
+          }
+          main 2>&1 | tee "$PU/07-tools-bash.log"
+          exit 0
+
+      - name: "08 extra: install ffmpeg via winget (fallback choco) to read the Windows build's encoders/filters"
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          . "$env:RUNNER_TEMP\ptools\lib.ps1"
+          & {
+            "### 08 FFMPEG INSTALL (extra)"
+            if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+              $wg = Get-Command winget.exe -ErrorAction SilentlyContinue
+              if ($wg) { Invoke-Timed $wg.Source @('install','--id','Gyan.FFmpeg','-e','--accept-source-agreements','--accept-package-agreements','--disable-interactivity','--silent') 300 'winget-ffmpeg' -Show 4000 }
+              $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+              if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+                "winget did not yield ffmpeg on PATH; trying choco"
+                $ch = Get-Command choco.exe -ErrorAction SilentlyContinue
+                if ($ch) { Invoke-Timed $ch.Source @('install','ffmpeg','-y','--no-progress') 300 'choco-ffmpeg' -Show 3000 }
+                $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+              }
+            } else { "ffmpeg already present" }
+            $f = Get-Command ffmpeg -ErrorAction SilentlyContinue
+            if ($f) {
+              "ffmpeg path: $($f.Source)"
+              (ffmpeg -hide_banner -version 2>&1 | Select-Object -First 3 | Out-String).Trim()
+              "--- encoders matching 264|265|hevc|aac"
+              (ffmpeg -hide_banner -encoders 2>&1 | Select-String -Pattern '264|265|hevc|aac' | Out-String).Trim()
+              "--- filters matching subtitles|ass|drawtext"
+              (ffmpeg -hide_banner -filters 2>&1 | Select-String -Pattern 'subtitles|\bass\b|drawtext' | Out-String).Trim()
+            } else { "ffmpeg still not available" }
+          } *>&1 | Tee-Object -FilePath (Join-Path $env:PROBE '08-ffmpeg.log')
+          exit 0
+
+      - name: "09 setup-python 3.12"
+        uses: actions/setup-python@v7
+        continue-on-error: true
+        with:
+          python-version: "3.12"
+
+      - name: "10 python after setup-python"
+        shell: bash
+        continue-on-error: true
+        run: |
+          set +e +o pipefail
+          PU="$(cygpath -u "$PROBE")"
+          main() {
+            echo "### 10 PYTHON AFTER SETUP-PYTHON"
+            for t in python python3 py; do echo "command -v $t => $(command -v $t 2>&1 || echo '<not found>')"; done
+            echo "python --version: $(python --version 2>&1)"
+            echo "python3 --version: $(python3 --version 2>&1)"
+            echo "py -0p: $(py -0p 2>&1 | tr '\n' ' ')"
+            echo "python sys.executable / platform: $(python -I -c 'import sys,platform; print(sys.executable, platform.platform())' 2>&1)"
+          }
+          main 2>&1 | tee "$PU/10-python.log"
+          exit 0
+
+      - name: "11 install Claude Code: native installer (irm https://claude.ai/install.ps1 | iex)"
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          . "$env:RUNNER_TEMP\ptools\lib.ps1"
+          & {
+            "### 11 CLAUDE CODE NATIVE INSTALL"
+            $s = Join-Path $env:RUNNER_TEMP 'ptools\install-claude.ps1'
+            try { Invoke-WebRequest -Uri 'https://claude.ai/install.ps1' -OutFile $s -UseBasicParsing; "install.ps1 sha256=$((Get-FileHash $s -Algorithm SHA256).Hash) size=$((Get-Item $s).Length)" } catch { "download for provenance failed: $($_.Exception.Message)" }
+            "--- running in a child pwsh: irm https://claude.ai/install.ps1 | iex"
+            pwsh -NoProfile -NonInteractive -Command "irm https://claude.ai/install.ps1 | iex" 2>&1
+            "child exit=$LASTEXITCODE"
+            $bin = Join-Path $env:USERPROFILE '.local\bin'
+            "--- $bin"; Get-ChildItem -Force -LiteralPath $bin -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) $($_.Length) [$($_.LinkType)]" }
+            if (Test-Path (Join-Path $bin 'claude.exe')) {
+              $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+              "claude.exe --version: $(& (Join-Path $bin 'claude.exe') --version 2>&1)"
+            } else { "claude.exe NOT found in $bin" }
+            "--- user PATH (registry) contains .local\bin? $([bool]([Environment]::GetEnvironmentVariable('Path','User') -like '*\.local\bin*'))"
+            "--- dirs created by installer"
+            foreach ($d in (Join-Path $env:USERPROFILE '.claude'), (Join-Path $env:USERPROFILE '.local\share\claude'), (Join-Path $env:LOCALAPPDATA 'claude')) {
+              "$d exists=$(Test-Path $d)"; Get-ChildItem -Force -LiteralPath $d -ErrorAction SilentlyContinue | Select-Object -First 15 | ForEach-Object { "   $($_.Name)" }
+            }
+          } *>&1 | Tee-Object -FilePath (Join-Path $env:PROBE '11-claude-native.log')
+          exit 0
+
+      - name: "12 install Claude Code: npm install -g @anthropic-ai/claude-code"
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          . "$env:RUNNER_TEMP\ptools\lib.ps1"
+          & {
+            "### 12 CLAUDE CODE NPM INSTALL"
+            $pfx = ((npm config get prefix 2>$null) | Select-Object -First 1).Trim()
+            "npm prefix: $pfx"
+            npm install -g @anthropic-ai/claude-code 2>&1 | Select-Object -Last 25
+            "npm exit=$LASTEXITCODE"
+            Get-ChildItem -LiteralPath $pfx -Filter 'claude*' -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) $($_.Length)" }
+            $cmd = Join-Path $pfx 'claude.cmd'
+            if (Test-Path $cmd) { "npm claude.cmd --version: $(cmd /c "`"$cmd`" --version" 2>&1)" }
+            "--- where claude (PATH order for later steps)"; (where.exe claude 2>&1 | Out-String).Trim()
+          } *>&1 | Tee-Object -FilePath (Join-Path $env:PROBE '12-claude-npm.log')
+          exit 0
+
+      - name: "13 claude plugin validate / marketplace add (local path) / install — default checkout"
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          CLAUDE_CONFIG_DIR: ${{ runner.temp }}\ccfg
+        run: |
+          . "$env:RUNNER_TEMP\ptools\lib.ps1"
+          & {
+            "### 13 PLUGIN COMMANDS (CLAUDE_CONFIG_DIR=$env:CLAUDE_CONFIG_DIR, cwd=$PWD)"
+            $claude = Resolve-Claude; "claude=$claude"
+            if (-not $claude) { "no claude binary"; return }
+            Invoke-Timed $claude @('--version') 60 '13-version'
+            Invoke-Timed $claude @('plugin','--help') 60 '13-plugin-help'
+            Invoke-Timed $claude @('plugin','validate','./plugins/youtube') 120 '13-validate-plugin'
+            Invoke-Timed $claude @('plugin','validate','.') 120 '13-validate-marketplace'
+            Invoke-Timed $claude @('plugin','marketplace','add',"$PWD") 120 '13-marketplace-add'
+            Invoke-Timed $claude @('plugin','marketplace','list') 60 '13-marketplace-list'
+            Invoke-Timed $claude @('plugin','install','youtube@youtube-producer') 180 '13-install'
+            Invoke-Timed $claude @('plugin','list') 60 '13-plugin-list'
+            Invoke-Timed $claude @('plugin','list','--json') 60 '13-plugin-list-json'
+            "--- config dir tree (depth 5, first 150)"
+            Get-ChildItem -Force -Recurse -Depth 5 -LiteralPath $env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue | Select-Object -First 150 | ForEach-Object { "$($_.FullName) [$($_.LinkType)] $($_.Length)" }
+            foreach ($f in 'plugins\installed_plugins.json','plugins\known_marketplaces.json','settings.json') { "--- $f"; Get-Content -Raw -LiteralPath (Join-Path $env:CLAUDE_CONFIG_DIR $f) -ErrorAction SilentlyContinue }
+          } *>&1 | Tee-Object -FilePath (Join-Path $env:PROBE '13-plugin-default.log')
+          exit 0
+
+      - name: "14 inspect installed plugin cache (default checkout source)"
+        shell: bash
+        continue-on-error: true
+        env:
+          CLAUDE_CONFIG_DIR: ${{ runner.temp }}\ccfg
+        run: |
+          set +e +o pipefail
+          TU="$(cygpath -u "$RUNNER_TEMP")"; PU="$(cygpath -u "$PROBE")"; CU="$(cygpath -u "$CLAUDE_CONFIG_DIR")"
+          main() {
+            echo "### 14 INSTALLED CACHE (ccfg)"
+            find "$CU/plugins" -maxdepth 4 -type d 2>/dev/null | head -40
+            for pj in $(find "$CU/plugins/cache" -path '*/.claude-plugin/plugin.json' 2>/dev/null); do
+              root="$(dirname "$(dirname "$pj")")"
+              echo "plugin root: $root ($(cygpath -w "$root"))"
+              bash "$TU/ptools/inspect.sh" "$root" "cache:$(basename "$(dirname "$root")")/$(basename "$root")"
+              pwsh -NoProfile -NonInteractive -File "$(cygpath -w "$TU/ptools/inspect.ps1")" "$(cygpath -w "$root")" 'cache-ps' 2>&1
+            done
+          }
+          main 2>&1 | tee "$PU/14-cache-default.log"
+          exit 0
+
+      - name: "15 same install from the symlink-enabled LF clone (separate config dir)"
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          CLAUDE_CONFIG_DIR: ${{ runner.temp }}\ccfg-sym
+        run: |
+          . "$env:RUNNER_TEMP\ptools\lib.ps1"
+          & {
+            "### 15 PLUGIN FROM clone-symlinks (CLAUDE_CONFIG_DIR=$env:CLAUDE_CONFIG_DIR)"
+            $claude = Resolve-Claude; if (-not $claude) { "no claude binary"; return }
+            $src = Join-Path $env:RUNNER_TEMP 'clone-symlinks'
+            Invoke-Timed $claude @('plugin','validate',"$src\plugins\youtube") 120 '15-validate' -WorkDir $src
+            Invoke-Timed $claude @('plugin','marketplace','add',$src) 120 '15-marketplace-add' -WorkDir $src
+            Invoke-Timed $claude @('plugin','install','youtube@youtube-producer') 180 '15-install' -WorkDir $src
+            $pj = Get-ChildItem -Recurse -Force -LiteralPath (Join-Path $env:CLAUDE_CONFIG_DIR 'plugins\cache') -Filter plugin.json -ErrorAction SilentlyContinue | Where-Object { $_.DirectoryName -like '*\.claude-plugin' } | Select-Object -First 1
+            if ($pj) {
+              $root = Split-Path (Split-Path $pj.FullName -Parent) -Parent
+              Invoke-Inspect $root 'cache-from-symlink-clone'
+            } else { "no cached plugin found" }
+          } *>&1 | Tee-Object -FilePath (Join-Path $env:PROBE '15-plugin-symlinkclone.log')
+          exit 0
+
+      - name: "16 extra: marketplace add from GitHub (Claude Code's own clone, runner git defaults)"
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          CLAUDE_CONFIG_DIR: ${{ runner.temp }}\ccfg-gh
+        run: |
+          . "$env:RUNNER_TEMP\ptools\lib.ps1"
+          & {
+            "### 16 PLUGIN FROM GITHUB SOURCE (CLAUDE_CONFIG_DIR=$env:CLAUDE_CONFIG_DIR) — no credentials passed"
+            $claude = Resolve-Claude; if (-not $claude) { "no claude binary"; return }
+            $w = Join-Path $env:RUNNER_TEMP 'work'
+            Invoke-Timed $claude @('plugin','marketplace','add',$env:GITHUB_REPOSITORY) 180 '16-marketplace-add-gh' -WorkDir $w
+            Invoke-Timed $claude @('plugin','install','youtube@youtube-producer') 180 '16-install' -WorkDir $w
+            "--- marketplace clone dir"
+            Get-ChildItem -Force -Recurse -Depth 2 -LiteralPath (Join-Path $env:CLAUDE_CONFIG_DIR 'plugins\marketplaces') -ErrorAction SilentlyContinue | Select-Object -First 30 | ForEach-Object { $_.FullName }
+            foreach ($m in Get-ChildItem -Directory -LiteralPath (Join-Path $env:CLAUDE_CONFIG_DIR 'plugins\marketplaces') -ErrorAction SilentlyContinue) {
+              "marketplace dir $($m.FullName): git core.* = $((git -C $m.FullName config --local --get-regexp '^core\.' 2>&1) -join ' | ')"
+              Invoke-Inspect $m.FullName 'marketplace-clone'
+            }
+            $pj = Get-ChildItem -Recurse -Force -LiteralPath (Join-Path $env:CLAUDE_CONFIG_DIR 'plugins\cache') -Filter plugin.json -ErrorAction SilentlyContinue | Where-Object { $_.DirectoryName -like '*\.claude-plugin' } | Select-Object -First 1
+            if ($pj) {
+              $root = Split-Path (Split-Path $pj.FullName -Parent) -Parent
+              Invoke-Inspect $root 'cache-from-github'
+            } else { "no cached plugin found" }
+          } *>&1 | Tee-Object -FilePath (Join-Path $env:PROBE '16-plugin-github.log')
+          exit 0
+
+      - name: "17 hooks without credentials: SessionStart probe plugin + claude -p"
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          CLAUDE_CONFIG_DIR: ${{ runner.temp }}\ccfg
+        run: |
+          . "$env:RUNNER_TEMP\ptools\lib.ps1"
+          & {
+            "### 17 HOOK PROBE (CLAUDE_CONFIG_DIR=$env:CLAUDE_CONFIG_DIR; youtube plugin from step 13 is also installed here)"
+            Remove-Item Env:ANTHROPIC_API_KEY -ErrorAction SilentlyContinue
+            "ANTHROPIC_API_KEY_set=$([bool]$env:ANTHROPIC_API_KEY)"
+            $claude = Resolve-Claude; if (-not $claude) { "no claude binary"; return }
+            $hp = Join-Path $env:RUNNER_TEMP 'hookprobe'
+            $mk = Join-Path $env:RUNNER_TEMP 'hookmarkers'
+            $w = Join-Path $env:RUNNER_TEMP 'work'
+            "--- hooks.json of the probe plugin"; Get-Content -Raw (Join-Path $hp 'plugins\hookprobe\hooks\hooks.json')
+            Invoke-Timed $claude @('plugin','validate',"$hp\plugins\hookprobe") 60 '17-validate' -WorkDir $w
+            Invoke-Timed $claude @('plugin','marketplace','add',$hp) 120 '17-marketplace-add' -WorkDir $w
+            Invoke-Timed $claude @('plugin','install','hookprobe@hookprobe-mkt') 120 '17-install' -WorkDir $w
+            Invoke-Timed $claude @('plugin','list') 60 '17-plugin-list' -WorkDir $w
+            foreach ($run in @(@{n='run1'; a=@('-p','hi','--output-format','json')}, @{n='run2-debug'; a=@('-p','hi','--output-format','json','--debug')})) {
+              Get-ChildItem -LiteralPath $mk -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+              "================ claude $($run.a -join ' ')  [$($run.n)]"
+              Invoke-Timed $claude $run.a 75 "17-$($run.n)" -WorkDir $w -Show 6000
+              Start-Sleep -Seconds 3
+              "--- markers after $($run.n)"
+              $files = @(Get-ChildItem -LiteralPath $mk -ErrorAction SilentlyContinue)
+              if ($files.Count -eq 0) { "(no marker files)" }
+              foreach ($f in $files) { "----- $($f.Name)"; Get-Content -Raw -LiteralPath $f.FullName }
+              $dst = Join-Path $env:PROBE "markers-$($run.n)"; New-Item -ItemType Directory -Force -Path $dst | Out-Null
+              $files | Copy-Item -Destination $dst -ErrorAction SilentlyContinue
+            }
+            "--- hook/shell lines in debug stderr"
+            Get-Content -LiteralPath (Join-Path $env:PROBE 'raw\17-run2-debug.err.txt') -ErrorAction SilentlyContinue | Select-String -Pattern 'hook|SessionStart|bash|shell|plugin|auth|login|api key' | Select-Object -First 120 | ForEach-Object { $_.Line }
+            "--- debug files in config dir"
+            $dbg = Join-Path $env:CLAUDE_CONFIG_DIR 'debug'
+            Get-ChildItem -Force -LiteralPath $dbg -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) $($_.Length)" }
+            if (Test-Path $dbg) { Copy-Item -Recurse -Force -LiteralPath $dbg -Destination (Join-Path $env:PROBE 'claude-debug') }
+          } *>&1 | Tee-Object -FilePath (Join-Path $env:PROBE '17-hooks.log')
+          exit 0
+
+      - name: "18 guard.sh --selftest in Git Bash (as-is, python3 shim, extracted Python)"
+        shell: bash
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          set +e +o pipefail
+          TU="$(cygpath -u "$RUNNER_TEMP")"; PU="$(cygpath -u "$PROBE")"; WU="$(cygpath -u "$GITHUB_WORKSPACE")"
+          SHIM="$TU/shim"; mkdir -p "$SHIM"
+          printf '#!/bin/sh\nexec python "$@"\n' > "$SHIM/python3"; chmod +x "$SHIM/python3"
+          main() {
+            echo "### 18 GUARD SELFTEST (python: $(command -v python) $(python --version 2>&1); python3: $(command -v python3 || echo '<not found>'))"
+            for tree in "$WU" "$TU/clone-win11default" "$TU/clone-symlinks"; do
+              g="$tree/plugins/youtube/scripts/yt/bin/guard.sh"
+              tag="$(basename "$tree")"
+              echo "================ TREE $tree"
+              echo "--- (a) as-is: bash guard.sh --selftest"
+              timeout 240 bash "$g" --selftest > "$PU/raw/18-$tag-a.txt" 2>&1; echo "exit=$?"; tail -25 "$PU/raw/18-$tag-a.txt"
+              echo "--- (b) python3 shim on PATH (-> python): bash guard.sh --selftest"
+              PATH="$SHIM:$PATH" timeout 240 bash "$g" --selftest > "$PU/raw/18-$tag-b.txt" 2>&1; echo "exit=$?"; tail -25 "$PU/raw/18-$tag-b.txt"
+              echo "--- (c) embedded Python extracted to a temp file, run with native python"
+              sed -n '/^# ---PYTHON---\r\{0,1\}$/,$p' "$g" | tr -d '\r' > "$TU/guard_py_$tag.py"
+              echo "extracted bytes: $(wc -c < "$TU/guard_py_$tag.py") ; guard.sh bytes: $(wc -c < "$g") (Windows CreateProcess cmdline limit 32767 chars)"
+              here="$(cd -P "$(dirname "$g")" && pwd)"
+              GUARD_MODE=selftest GUARD_SELF="$here/guard.sh" GUARD_LIB="$(cd -P "$here/../lib" && pwd)" GUARD_PLUGIN_ROOT="$(cd -P "$here/../../.." && pwd)" \
+                timeout 240 python -I -B "$TU/guard_py_$tag.py" > "$PU/raw/18-$tag-c.txt" 2>&1; echo "exit=$?"; tail -30 "$PU/raw/18-$tag-c.txt"
+              echo "--- (d) hook mode via stdin, python3 shim: hyperframes publish as youtube:producer (expect exit 2)"
+              printf '%s' '{"tool_name":"Bash","tool_input":{"command":"npx hyperframes publish"},"cwd":"C:\\Users\\x","agent_type":"youtube:producer"}' \
+                | PATH="$SHIM:$PATH" timeout 60 bash "$g"; echo "exit=$?"
+              echo "--- (e) hook mode via stdin, no agent_type (expect exit 0)"
+              printf '%s' '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | timeout 60 bash "$g"; echo "exit=$?"
+            done
+          }
+          main 2>&1 | tee "$PU/18-guard.log"
+          exit 0
+
+      - name: "19 launcher yt-config / yt-doctor from Git Bash"
+        shell: bash
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          set +e +o pipefail
+          TU="$(cygpath -u "$RUNNER_TEMP")"; PU="$(cygpath -u "$PROBE")"; WU="$(cygpath -u "$GITHUB_WORKSPACE")"
+          SHIM="$TU/shim"
+          main() {
+            echo "### 19 LAUNCHER"
+            for tree in "$WU" "$TU/clone-win11default" "$TU/clone-symlinks"; do
+              echo "================ TREE $tree"
+              cd "$tree"
+              echo "--- ./plugins/youtube/bin/yt-config"; timeout 60 ./plugins/youtube/bin/yt-config 2>&1 | head -20; echo "exit=${PIPESTATUS[0]}"
+              echo "--- bash plugins/youtube/bin/yt-config"; timeout 60 bash plugins/youtube/bin/yt-config 2>&1 | head -20; echo "exit=${PIPESTATUS[0]}"
+              echo "--- bash plugins/youtube/scripts/yt/bin/_run yt-config"; timeout 60 bash plugins/youtube/scripts/yt/bin/_run yt-config 2>&1 | head -20; echo "exit=${PIPESTATUS[0]}"
+              echo "--- yt-config by bare name with plugins/youtube/bin on PATH"; PATH="$tree/plugins/youtube/bin:$PATH" timeout 60 yt-config 2>&1 | head -20; echo "exit=${PIPESTATUS[0]}"
+              echo "--- same, python3 shim on PATH"; PATH="$SHIM:$tree/plugins/youtube/bin:$PATH" timeout 60 yt-config 2>&1 | head -30; echo "exit=${PIPESTATUS[0]}"
+              echo "--- bash plugins/youtube/bin/yt-doctor"; timeout 60 bash plugins/youtube/bin/yt-doctor 2>&1 | head -20; echo "exit=${PIPESTATUS[0]}"
+            done
+          }
+          main 2>&1 | tee "$PU/19-launcher.log"
+          exit 0
+
+      - name: "20 index of probe files"
+        if: always()
+        shell: bash
+        continue-on-error: true
+        run: |
+          set +e +o pipefail
+          PU="$(cygpath -u "$PROBE")"
+          find "$PU" -type f -printf '%s\t%P\n' 2>/dev/null | sort -k2 | tee "$PU/00-index.txt"
+          exit 0
+
+      - name: "21 upload probe log artifact"
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: probe-windows-log
+          path: ${{ runner.temp }}\probe
+          retention-days: 5
+          if-no-files-found: warn
