@@ -102,7 +102,8 @@ SETUP_MARKER_NAME = ".setup-ok"
 LOCK_STAMP = ".yt-lock-sha256"
 # File che, se cambiano, richiedono di rilanciare il setup (stessa lista di install.sh e session-hint.sh).
 FINGERPRINT_FILES = ("install.sh", "pyproject.toml", "uv.lock", "node/package-lock.json",
-                     "remotion/package-lock.json", "swift/thumbvision.swift")
+                     "remotion/package-lock.json", "swift/thumbvision.swift", "setup/rea-pins.json",
+                     "setup/rea-requirements-macos-arm64.txt")
 
 
 class ConfigError(Exception):
@@ -384,8 +385,8 @@ def load_config(path: Path | None = None) -> dict:
     if not p.is_file():
         return {}
     try:
-        text = p.read_text()
-    except OSError as exc:
+        text = p.read_text(encoding="utf-8")       # YAML è UTF-8 (su Windows la code page di sistema darebbe mojibake)
+    except (OSError, UnicodeDecodeError) as exc:
         raise ConfigError(f"{p}: illeggibile ({exc})") from exc
     try:
         import yaml  # type: ignore

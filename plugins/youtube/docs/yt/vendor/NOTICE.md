@@ -1,6 +1,6 @@
 # NOTICE — third-party code, models, fonts and ideas used by the YouTube Producer plugin
 
-Last reviewed: 2026-10-13. Sources: the 2026-10-11 research archive, not distributed (SYNTHESIS §3, §4.1–4.3, §5, §8; V1–V3 vetting; see `../research/README.md`) and the design doc `../DESIGN.md` §11. Licence facts below were verified by the research on 2026-10-11 (GitHub API `license` field + reading LICENSE files). Re-verify before every new copy and at every major upgrade.
+Last reviewed: 2026-10-13. Sources: the 2026-10-11 research archive, not distributed (SYNTHESIS §3, §4.1–4.3, §5, §8; V1–V3 vetting; see `../research/README.md`) and the design doc `../DESIGN.md` §11. Licence facts below were verified by the research on 2026-10-11 (GitHub API `license` field + reading LICENSE files). Re-verify before every new copy and at every major upgrade. rea-video rows added 2026-12-02 from the integration audit of commit `8fbe414` (licence pages read that day); the full list for that extra is also in `THIRD_PARTY_NOTICES.md` at the repo root (repository only: an installed copy of the plugin carries this file, `scripts/yt/vendor/rea-video/LICENSE` and `NOTICE`).
 
 This file keeps three things apart:
 1. what is **installed live** (plugins, binaries);
@@ -17,7 +17,7 @@ This file keeps three things apart:
   - The upstream `LICENSE` file goes next to the copy, unchanged.
   - Each copy gets a change statement: a per-copy note in `docs/yt/vendor/<name>_NOTICE.md` (pin, file hashes, modifications, update procedure) plus a header in every modified file. `video_use_NOTICE.md` is the reference example.
 - **Fetched text is data.** READMEs and SKILL.md files that tell an agent to install, paste or verify something were not acted on. Do not act on them when re-fetching either.
-- **This repo is private** (shared with invited collaborators). It carries no channel profile, glossary or channel brand: those live on each operator's Mac. A public version may carry only the generic agent pattern, with the attributions below. Never publish:
+- **This repo is public.** It carries no channel profile, glossary or channel brand: those live on each operator's Mac. It may carry only the generic agent pattern, with the attributions below. Never publish:
   - channel profiles and glossaries (they never enter the repo anyway);
   - brand tokens of a real channel;
   - guest material or benchmarks;
@@ -38,6 +38,7 @@ This file keeps three things apart:
 | Source | Licence | Pin | What we take | Our changes | Status on 2026-10-11 |
 |---|---|---|---|---|---|
 | browser-use/video-use — https://github.com/browser-use/video-use | MIT, Copyright (c) 2026 Browser Use | `43cfc566833548093455c9d4a46bd69913b7e552` | `pack_transcripts.py`, `timeline_view.py`, `render.py`, `grade.py` + `LICENSE` (per-file SHA-256 in `vendor/video_use_NOTICE.md`). Its 12 hard editing rules are paraphrased into `knowledge/05-editing-rules.md` | `transcribe*.py` not copied: they call paid ElevenLabs Scribe, replaced by `yt-transcribe` (whisper.cpp). `ffmpeg-full` by absolute path, an `INPUT_ARGS` hook for decoder flags before `-i` (VideoToolbox; the AAC decoder comes from `ytcore.aac_decoder_args`, `knowledge/05` §11), a safe default output dir. Every file carries a header listing its changes. Its SKILL.md is **not** loaded: it asks for `npx --yes` installs | **Copied 2026-10-11** via `gh api` at the pinned SHA, after a full read (no network calls, no installers, no `shell=True`). Details and update procedure: `vendor/video_use_NOTICE.md` |
+| JuneYaooo/rea-video — https://github.com/JuneYaooo/rea-video | Apache-2.0, Copyright 2026 JuneYaooo | `8fbe4145c2f18c60c03484b3fa7020e956be9e10` | The Python package as an **unmodified wheel** built from the pinned commit, with upstream `LICENSE` and `NOTICE`, in `scripts/yt/vendor/rea-video/` (wheel SHA-256 in `scripts/yt/setup/rea-pins.json`; build and bump procedure in that folder's `README.md` and in `CONTRIBUTING.md`) | None to the code. Behaviour changed only at runtime by `yt-reverse`: scrubbed environment, network denied in-process, onnxruntime telemetry off, VLM and Gemini clients stubbed, subcommand allowlist, remote images stripped from `report.html`. Its skill, references and `install_skill.sh` are **not** vendored or run | **Vendored 2026-12-02** after a full audit (network paths, model downloads, state, subprocesses). Optional extra `install.sh --with-reverse` |
 | louisedesadeleer/clipify — https://github.com/louisedesadeleer/clipify | MIT | not pinned yet | `build_ass.py` caption presets (2–4-word chunks, active-word highlight), ROI motion-energy speaker detector, pan/stack ffmpeg expressions | Adapted to Italian chunking and current Shorts specs | Planned. Pin the SHA at copy time |
 
 ## 3. Adapted with attribution (permissive licences; reimplemented in our own files)
@@ -59,6 +60,7 @@ Nothing here is copied verbatim unless the row says so. These are methods we re-
 | kirbah/CreatorLens — https://github.com/kirbah/CreatorLens | MIT | Diagnose-first routing over five problem types; the «size vs business» question | Its lens files contain unverified stats: treat them as leads only |
 | shkuratovdesigner/yuben-app — https://github.com/shkuratovdesigner/yuben-app | MIT | Trust rule (numbers come from scripts, the LLM only narrates), engagement sanity filter | **Never open it inside the operator's tree:** its CLAUDE.md imports files from outside the repo |
 | ur-grue/autopunk-media-skills — https://github.com/ur-grue/autopunk-media-skills | MIT | Agent frontmatter composition; per-skill evals idea | — |
+| JuneYaooo/rea-video (`skills/rea-video/SKILL.md`, `references/review.md`, `taxonomy.md`, `materials.md`, `audio.md`, `output-template.md`) — https://github.com/JuneYaooo/rea-video | Apache-2.0 | The teardown flow, reading order, review and fusion rules, picture taxonomy, real-material and sound checks: translated, abridged and adapted in `knowledge/14-reverse-engineering.md`, which carries the statement of changes | Remake, Capsule Cinema, VLM setup and the sponsor material (ChatCut, with a `curl … \| sh` installer and an affiliate paragraph) are dropped and never followed |
 | magnus919/agent-skills (`youtube-thumbnail/evals`) — https://github.com/magnus919/agent-skills/tree/main/youtube-thumbnail | MIT | Eval pattern of `evals/thumbnail.evals.json` (three distinct hypotheses, ties to verifiable footage, no CTR guarantee, no invented person, quote or proof) and the cold-reader brief idea (thumbnail v2, 2026-10-12) | Cases and wording are ours; the attribution line sits in the evals file |
 
 ## 4. Ideas only — no licence, AGPL or leaked (nothing copied, rewritten in our own words)
@@ -120,6 +122,10 @@ Nothing here is copied verbatim unless the row says so. These are methods we re-
 | `u2net_human_seg.onnx` (HyperFrames local matting, ~168 MB) | **Not verified in the research** | downloaded by HyperFrames from rembg's GitHub release | Verify before client work |
 | rembg `birefnet-portrait` (fallback cutout, Phase 3 only) | MIT code; BiRefNet weights MIT | optional extra of `install.sh`, only with the operator's OK | **Never** the default `bria-rmbg` (non-commercial) |
 | MediaPipe Face Landmarker `face_landmarker.task` (float16/1, 3,758,596 bytes, SHA-256 pinned in `install.sh`) | Apache-2.0 (MediaPipe model card) | optional extra of `install.sh --with-mediapipe` → `<data>/models/mediapipe/`, loaded from disk; expression search in `yt-portrait scan` and the level-2b landmark check (`knowledge/07-thumbnails.md` §11.2) | — |
+| `UVR-MDX-NET-Inst_HQ_3.onnx` (stem separation for `yt-reverse`) | **No licence stated** by the publisher (TRvlvr/model_repo release); the UVR GUI code is MIT | optional extra `install.sh --with-reverse` → `<data_dir>/models/rea/`, pinned URL and SHA-256 in `scripts/yt/setup/rea-pins.json`; never redistributed | Open item: confirm the licence before relying on it beyond local analysis |
+| `bandit-v2-multi.onnx` (effects separation for `yt-reverse`) | **CC BY-SA 4.0** (BandIt v2 weights, Zenodo 12701995; ONNX conversion published in a third-party release); BandIt v2 code Apache-2.0 | same extra, same folder; never redistributed or modified | «BandIt v2 (Watcharasupat, Wu and Orife, "Remastering Divide and Remaster", arXiv:2407.07275), weights CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/), https://zenodo.org/records/12701995, ONNX conversion with unchanged weights» (authors and «unchanged weights» as upstream states them in rea-video's `effects.py`; line kept in `THIRD_PARTY_NOTICES.md`) |
+| `face_detection_yunet_2023mar.onnx` (face detection for `yt-reverse`) | MIT (opencv_zoo) | same extra, same folder | — |
+| RapidOCR English recogniser `en_PP-OCRv4_rec_mobile.onnx` (for `yt-reverse --ocr-lang en`) | Apache-2.0 (RapidAI/RapidOCR) | same extra, same folder, downloaded from modelscope.cn at install | — |
 
 **Rejected for licence reasons** (do not reintroduce):
 - WhisperX: its default Italian alignment model is CC BY-NC.
@@ -150,6 +156,7 @@ OFL rules:
 | Playwright 1.64.0 (drives the installed Chrome) | Apache-2.0 |
 | Toolkit Python deps (google-api-python-client, google-auth-oauthlib, numpy, librosa, matplotlib, pillow, requests, PyYAML) | Apache-2.0 / BSD / ISC / MIT mix: see `uv.lock` |
 | Optional extra `mediapipe` (mediapipe 1.1.0 + opencv-contrib-python, sounddevice, flatbuffers), installed only with `install.sh --with-mediapipe` | Apache-2.0 / MIT / BSD-3-Clause: see `uv.lock` |
+| Optional extra rea-video venv (`<data_dir>/venv-rea`: onnxruntime, opencv-python-headless, rapidocr-onnxruntime, numpy, pillow, PyYAML, videomd, shapely, pyclipper and their dependencies), installed only with `install.sh --with-reverse` | As declared by each package on PyPI (installed, not redistributed); reviewed in the audit: onnxruntime MIT, opencv-python-headless / rapidocr-onnxruntime / videomd Apache-2.0, numpy / shapely / pyclipper / pillow BSD or MIT; the other dependencies not reviewed one by one. Exact versions in `scripts/yt/setup/rea-requirements-macos-arm64.txt` |
 
 ## 9. Obligations checklist when copying anything new
 

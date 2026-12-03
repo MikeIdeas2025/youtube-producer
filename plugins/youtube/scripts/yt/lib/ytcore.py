@@ -26,6 +26,10 @@ import tempfile
 from pathlib import Path
 from typing import Any, Iterable
 
+# Telemetria di onnxruntime spenta anche quando un comando non passa da bin/_run (test, python lib/… diretto): vale
+# per i processi figli che ereditano l'ambiente (rembg di yt-portrait).
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+
 # ── Percorsi ────────────────────────────────────────────────────────────────
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as _config  # noqa: E402  (lib/config.py, solo stdlib)

@@ -69,6 +69,7 @@ Rules:
    - the brand's `layout.json` (the channel's brand folder `<brands_dir>/<slug>/`, or the built-in `demo` full-frame layout in `${CLAUDE_PLUGIN_ROOT}/scripts/yt/assets/brands/demo/`, `07` §8);
    - `edit/selects.json` (seeds, claims);
    - `edit/assembled.timeline.json` (to map clips onto the episode).
+5. **Rhythm and packaging references** (optional, when `yt-reverse status` says `"ready": true`; `14-reverse-engineering.md` §0, §2, §3, §4, §5.4 and §7): a shot-level breakdown of the channel's best published Shorts (local files) or of a reference Short the operator supplied (opening only, `14` §3: first `yt-reverse probe`, then `--clip 0-END` with END = min(30, about half the duration)) gives cut cadence, hook-text timing, caption style and the sound under the hook. Use it to set `hook_text` placement and to self-check a rendered `short_NN.mp4` at Step 7; it never changes the score formula (`08` §4.2). Packages go in `<workdir>/reverse/<name>/` for own files, in `~/youtube-studio/cache/research/reverse/<name>/` for the operator's.
 
 Toolkit commands are on the Bash PATH while the plugin is enabled: call them by bare name, never through the plugin cache. `yt-clips` takes the **sub-command first** (`yt-clips windows <wd>`). The design §8.2 table writes `yt-clips WORKDIR windows|select|render …`, which the implemented CLI rejects.
 

@@ -58,6 +58,7 @@ Workdir: `<studio_dir>/work/<channel>/<YYYY-MM-DD>-<slug>/`. All Shorts times ar
 | Layout geometry (inset/window boxes, corner radius, PiP, colour signatures) | The brand's `layout.json` in `<brands_dir>/<slug>/` (`07` §8), written once per layout template by `yt-clips layout <workdir> --measure … --write`; without it, the generic full-frame layout of the `demo` brand; per-episode layout spans in `shorts/layout_spans.json` (`yt-clips layout <workdir>`) |
 | Story seeds (if `youtube:story` ran) | `selects.json` / `story.md` (beat tags, quotable lines, needs-proof) |
 | Output↔source map | `edit/assembled.timeline.json` |
+| Rhythm and packaging references (optional) | A `yt-reverse` package of the channel's best Shorts or of an operator's reference, opening only (`14-reverse-engineering.md` §2–§4): cut cadence, hook-text timing, caption style. Context for `hook_text` and QA, never an input to the score (§4) |
 
 Outputs (design §8.3, exact):
 

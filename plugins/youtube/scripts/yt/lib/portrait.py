@@ -584,6 +584,7 @@ def matte_birefnet(reg: np.ndarray, fb: list[float], exclude: list[list[float]],
     (tmp / "job.json").write_text(json.dumps(job))
     env = {k: v for k, v in os.environ.items() if k not in ("U2NET_HOME", "MODEL_CHECKSUM_DISABLED", "PYTHONPATH")}
     env["REMBG_HOME"] = str(REMBG_HOME)
+    env["ORT_DISABLE_TELEMETRY"] = "1"   # onnxruntime: niente telemetria anche fuori da _run (test, lancio diretto)
     proc = subprocess.run([str(REMBG_PY), "-I", str(WORKER), str(tmp / "job.json")], capture_output=True, text=True, env=env)
     try:
         res = json.loads(proc.stdout.strip().splitlines()[-1])
