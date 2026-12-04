@@ -1806,7 +1806,7 @@ def check_code(nested, exe, what, state, cmd_env, depth, raw_first=False):
 # POSITIONAL_ALL parole tutte le code; oltre, le code che partono da $0, da $1 o da una parola che può essere un
 # comando con regole (positional_starts): controllarle tutte costerebbe il quadrato delle parole, e un elenco lungo di
 # file (sh -c '…' _ f1 … f1000, find … -exec sh -c '…' _ {} +) passerebbe per «troppo complesso». Una parola o una
-# coda di sole parole semplici (PLAIN_NAME: niente spazi, apici, $ né operatori) è già il comando che la shell
+# coda di sole parole semplici (POSITIONAL_WORD: niente spazi, apici, $ né operatori) è già il comando che la shell
 # leggerebbe dal testo: si controlla quel comando senza rileggere il testo.
 # Lo stesso per le parole di set -- (e set a b, set -e a b) quando il testo del comando usa i parametri posizionali
 # ($1…$9, ${N}, "$@", $*, for x; do …, shift, getopts). Un argomento che è l'uscita di un comando ("$(…)") si
@@ -1815,6 +1815,8 @@ def check_code(nested, exe, what, state, cmd_env, depth, raw_first=False):
 POSITIONAL_ZERO = {"_", "x", "-", "--"} | SHELLS     # $0 segnaposto di sh -c '…' x …
 POSITIONAL_ALL = 24                                  # fino a tante parole si controllano tutte le code
 POSITIONAL_HEADS_MAX = 16                            # oltre, al massimo tante teste di comando (più $0 e $1)
+POSITIONAL_WORD = re.compile(r"[\w./+@%:,=~-]+")      # parola semplice: la shell la legge così com'è (anche ~/…)
+HEAD_SPLIT_RE = re.compile(r"[\s;&|()<>]")
 POSITIONAL_USE_RE = re.compile(r"\$(?:[1-9@*]|\{[#!]?(?:[1-9]\d*|[@*])[}:#%/^,\[@-])"
                                r"|(?:^|[\s;&|({!`])(?:shift|getopts)(?=[\s;&|)]|$)"
                                r"|(?:^|[\s;&|({!`])for\s+[A-Za-z_]\w*\s*(?:;|\n|do(?=[\s;]|$))")
@@ -1837,13 +1839,13 @@ def set_words(args):
 def _positional_code(text, state, cmd_env, depth, argv=None):
     """Un testo che arriva al codice come parametro posizionale, controllato come codice di shell. Se non si analizza
     (un apostrofo in un testo qualsiasi: x "l'episodio"), i controlli prudenti valgono per quel testo, non per tutto
-    il comando. Una parola semplice (PLAIN_NAME) o argv, le parole semplici di cui text è il testo unito: niente da
+    il comando. Una parola semplice (POSITIONAL_WORD) o argv, le parole semplici di cui text è il testo unito: niente da
     espandere, nessuna sostituzione né operatore, quindi l'analisi di text è il controllo di quel comando (come in
     analyze, fuori da una pipe) e si fa senza rileggere il testo; per argv anche NOME= protetto sul testo è già
     controllato parola per parola (una parola semplice non ha apici che lo nascondano né spazi che lo dividano)."""
     if argv is None:
         check_env_raw_text(text)
-        if PLAIN_NAME.fullmatch(text):
+        if POSITIONAL_WORD.fullmatch(text):
             argv = [text]
     if argv is not None:
         subst_spend(len(argv) + 4 if len(argv) > 1 else len(text) // SCAN_COST + 4)
@@ -1875,25 +1877,35 @@ def _positional_code(text, state, cmd_env, depth, argv=None):
             raw_fallback(t)
 
 
-def positional_head(w):
-    """La parola w può essere la testa di un comando su cui il guard (o Codex) ha regole: un nome di POSITIONAL_HEADS
-    (anche come percorso, /bin/rm, e con la versione, python3.12), yt-*, NOME=…, rea, o una parola che non è semplice
-    (spazi, apici, $, `…`, operatori: altro codice)."""
-    if not PLAIN_NAME.fullmatch(w) or ASSIGN_RE.match(w) or REA_TOKEN_RE.search(w) or CAPSULE_RE.search(w):
+def positional_head(w, env=None):
+    """La parola w, all'inizio di una coda, mette in testa un comando su cui il guard (o Codex) ha regole: il suo primo
+    pezzo senza apici (rm in 'rm -rf') o la parola intera, con le variabili note espanse, come nome di POSITIONAL_HEADS
+    (anche come percorso, /bin/rm, e con la versione, python3.12), yt-*, NOME=…, un nome che comincia calcolato ($X,
+    `…`, $(…)); o la parola nomina rea. Un nome di file qualsiasi no, anche con spazi, ~ o "$DIR"/: un elenco di file
+    resta un elenco di dati. Gli operatori dentro una parola (a; rm …) li legge già il testo unito delle code da $0 e
+    da $1, che contiene tutte le parole."""
+    if "$" in w:
+        w = expand_vars(w, env or {})
+    if REA_TOKEN_RE.search(w) or CAPSULE_RE.search(w):
         return True
-    name = os.path.basename(w).lower()
-    return (name in POSITIONAL_HEADS or name.rstrip("0123456789.") in POSITIONAL_HEADS or name.startswith("yt-")
-            or "hyperframes" in name)
+    first = HEAD_SPLIT_RE.split(w.lstrip(" \t\n({!"), 1)[0].replace("'", "").replace('"', "").replace("\\", "")
+    if ASSIGN_RE.match(first):
+        return True
+    for name in {os.path.basename(first).lower(), os.path.basename(w).lower()}:
+        if (name[:1] in ("$", "`") or name in POSITIONAL_HEADS or name.rstrip("0123456789.") in POSITIONAL_HEADS
+                or name.startswith("yt-") or "hyperframes" in name):
+            return True
+    return False
 
 
-def positional_starts(words):
+def positional_starts(words, env=None):
     """Dove comincia una coda di parole da controllare come comando: ovunque fino a POSITIONAL_ALL parole; oltre, da
     $0, da $1 e da ogni parola che può essere la testa di un comando con regole (positional_head). Con più di
     POSITIONAL_HEADS_MAX teste in un elenco lungo ogni coda costerebbe di nuovo tutto l'elenco (sh -c '…' x rm rm …
     rm): troppo lavoro per l'hook, che in Codex scaduto lascerebbe passare il comando. Si blocca, come il budget."""
     if len(words) <= POSITIONAL_ALL:
         return range(len(words))
-    starts = [k for k, w in enumerate(words) if k < 2 or positional_head(w)]
+    starts = [k for k, w in enumerate(words) if k < 2 or positional_head(w, env)]
     if len(starts) > POSITIONAL_HEADS_MAX + 2:
         raise BudgetBlock(f"comando troppo complesso da controllare ({len(words)} argomenti di sh -c o set --, più di "
                           f"{POSITIONAL_HEADS_MAX} con il nome di un comando): dividilo in più comandi")
@@ -1901,10 +1913,10 @@ def positional_starts(words):
 
 
 def plain_tails(words):
-    """plain[k]: le parole da k in poi sono tutte semplici (PLAIN_NAME), cioè il loro testo unito è quel comando."""
+    """plain[k]: le parole da k in poi sono tutte semplici (POSITIONAL_WORD): il loro testo unito è quel comando."""
     plain = [True] * (len(words) + 1)
     for k in range(len(words) - 1, -1, -1):
-        plain[k] = plain[k + 1] and bool(PLAIN_NAME.fullmatch(words[k]))
+        plain[k] = plain[k + 1] and bool(POSITIONAL_WORD.fullmatch(words[k]))
     return plain
 
 
@@ -1921,7 +1933,7 @@ def check_positional(words, what, state, cmd_env, depth):
     try:
         for w in words:
             _positional_code(w, state, cmd_env, depth)
-        for k in positional_starts(words):       # "$@", "${@:17}"…: parole già lette, un'unità di lavoro l'una
+        for k in positional_starts(words, cmd_env):   # "$@", "${@:17}"…: parole già lette, un'unità l'una
             tail = words[k:]
             subst_spend(len(tail) + 4)
             sub = dict(state)
@@ -2753,12 +2765,28 @@ def glob_relation(p):
 REA_HIT_CACHE = {}                  # esiti di rea_state_hit e rea_tree_hit nella decisione in corso
 
 
+def _var_values(tok, env):
+    """I valori delle variabili che expand_vars legge per tok, anche quelle nominate dentro i loro valori."""
+    seen, todo = {}, VAR_REF.findall(tok)
+    for _ in range(4):
+        nxt = []
+        for name in todo:
+            if name not in seen:
+                seen[name] = val = env.get(name, os.environ.get(name))
+                if val and "$" in val:
+                    nxt += VAR_REF.findall(val)
+        todo = nxt
+    return tuple(sorted(seen.items(), key=lambda kv: kv[0]))
+
+
 def _rea_memo(kind, fn, tok, cwd, env):
     """fn(tok, cwd, env) una volta sola per decisione: le parole di sh -c tornano come comando, come coda e come testo
-    unito. Senza $ e senza glob l'esito dipende solo dal token e, se è relativo, dalla cartella."""
-    if not _DECIDING[0] or "$" in tok or GLOB.search(tok):
+    unito. Senza glob l'esito dipende solo dal token, dai valori delle variabili che nomina e, se è relativo, dalla
+    cartella."""
+    if not _DECIDING[0] or GLOB.search(tok):
         return fn(tok, cwd, env)
-    key = (kind, tok, None if tok.startswith("/") or tok == "~" or tok.startswith("~/") else cwd)
+    rel = "$" in tok or not (tok.startswith("/") or tok == "~" or tok.startswith("~/"))
+    key = (kind, tok, cwd if rel else None, _var_values(tok, env) if "$" in tok else ())
     if key not in REA_HIT_CACHE:
         REA_HIT_CACHE[key] = fn(tok, cwd, env)
     return REA_HIT_CACHE[key]
@@ -3957,16 +3985,16 @@ def codex_walk_positional(words, state, depth):
     words = list(words)
     plain = plain_tails(words)
     start = 1 if words and words[0] in POSITIONAL_ZERO else 0
-    todo = [(w, None) for w in words if not PLAIN_NAME.fullmatch(w)]
-    todo += [(" ".join(words[k:]), words[k:] if plain[k] else None) for k in positional_starts(words)
-             if start <= k < len(words) - 1]
+    todo = [(w, None) for w in words if not POSITIONAL_WORD.fullmatch(w)]
+    todo += [(" ".join(words[k:]), words[k:] if plain[k] else None)
+             for k in positional_starts(words, state.get("env")) if start <= k < len(words) - 1]
     seen = set()
     for t, argv in todo:
         if t in seen:
             continue
         seen.add(t)
         deeper(depth, "argomenti di sh -c")
-        subst_spend(len(argv) + 4 if argv else len(t) + 50)
+        subst_spend(len(argv) + 4 if argv else len(t) // SCAN_COST + 4)
         try:
             codex_walk(t, state, depth + 1, argv)
         except Block:
@@ -5227,8 +5255,13 @@ SELFTEST_ARGS = [
     (True, f"sh -c 'eval \"${{@:19}}\"' _ {LONG_A} rm {PV}/nota.md {LONG_B}"),
     (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} /bin/rm {PV}/nota.md"),
     (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} python3.12 -c 'open(\"{PV}/n.md\",\"w\")'"),
+    (True, f"sh -c 'eval \"$*\"' x {LONG_ARGS} 'rm -rf' {PV}/Archivio"),
+    (True, f"sh -c 'eval \"$*\"' x {LONG_ARGS} 'a; rm' {PV}/nota.md"),
     (True, f"sh -c 'echo \"$@\"' x {LONG_ARGS} {' '.join(['rm'] * 17)}"),                     # troppe teste
     (False, f"sh -c 'echo \"$@\"' x {LONG_ARGS} {' '.join(['rm'] * 16)}"),
+    (False, "sh -c 'ffprobe \"$@\"' _ " + " ".join(f"~/youtube-studio/work/f{i:02d}.wav" for i in range(30))),
+    (False, "sh -c 'ffprobe \"$@\"' _ " + " ".join(f"'ripresa {i:02d} (1).wav'" for i in range(30))),
+    (False, "E=~/youtube-studio/work; sh -c 'ffprobe \"$@\"' _ " + " ".join(f'"$E"/f{i:02d}.wav' for i in range(30))),
     (False, f"sh -c 'for f; do ffprobe -v error \"$f\"; done' _ {LONG_ARGS}"),
     (False, f"sh -c 'ls \"$@\"' x {LONG_ARGS}"),
     (False, "bash -c 'echo $1' x \"l'episodio\""),
@@ -5904,23 +5937,29 @@ def selftest():
             set_paths(PV, TEST_STUDIO, [PV_OK])
             set_rea_roots([os.environ["GUARD_DATA"]])
             work = f"{TEST_STUDIO}/work/esempio"
-            for n in (300, 1000):
-                files = " ".join(f"{work}/f{i:04d}.wav" for i in range(n))
-                names = " ".join(f"f{i:04d}.wav" for i in range(n))
-                for cmd in (f"sh -c 'for f; do ffprobe -v error \"$f\"; done' _ {files}",
-                            f"cd {work} && sh -c 'ffprobe -v error \"$@\"' _ {names}",
-                            f"find {files} -maxdepth 0 -exec sh -c 'for f; do ffprobe -v error \"$f\"; done' _ {{}} +"):
-                    for mode, fn in (("agente", decide), ("Codex ", decide_codex)):
-                        total += 1
-                        try:
-                            fn({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": HOME})
-                            why = ""
-                        except Block as b:
-                            why = str(b)
-                        ok = not why and SUBST_WORK[0] <= SUBST_WORK_MAX // 4
-                        fails += not ok
-                        print(f"{'ok ' if ok else 'ERR'} {'BLOCCA' if why else 'passa '}  {mode} {n:>4} parole, "
-                              f"lavoro {SUBST_WORK[0]:>6}  {cmd[:56]!r}" + (f"\n        → {why[:160]}" if why else ""))
+            files = lambda n: " ".join(f"{work}/f{i:04d}.wav" for i in range(n))
+            cases = [(n, cmd) for n in (300, 1000) for cmd in (
+                f"sh -c 'for f; do ffprobe -v error \"$f\"; done' _ {files(n)}",
+                f"cd {work} && sh -c 'ffprobe -v error \"$@\"' _ " + " ".join(f"f{i:04d}.wav" for i in range(n)),
+                f"find {files(n)} -maxdepth 0 -exec sh -c 'for f; do ffprobe -v error \"$f\"; done' _ {{}} +")]
+            cases += [(300, "sh -c 'ffprobe -v error \"$@\"' _ " + " ".join(f"~/youtube-studio/work/esempio/f{i:04d}.wav"
+                                                                        for i in range(300))),
+                      (300, f"cd {work} && sh -c 'ffprobe -v error \"$@\"' _ " + " ".join(f"'ripresa {i:04d} (1).wav'"
+                                                                                  for i in range(300))),
+                      (300, f"E={work}; sh -c 'ffprobe -v error \"$@\"' _ " + " ".join(f'"$E"/f{i:04d}.wav'
+                                                                             for i in range(300)))]
+            for n, cmd in cases:
+                for mode, fn in (("agente", decide), ("Codex ", decide_codex)):
+                    total += 1
+                    try:
+                        fn({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": HOME})
+                        why = ""
+                    except Block as b:
+                        why = str(b)
+                    ok = not why and SUBST_WORK[0] <= SUBST_WORK_MAX // 4
+                    fails += not ok
+                    print(f"{'ok ' if ok else 'ERR'} {'BLOCCA' if why else 'passa '}  {mode} {n:>4} parole, "
+                          f"lavoro {SUBST_WORK[0]:>6}  {cmd[:56]!r}" + (f"\n        → {why[:160]}" if why else ""))
         finally:
             CODEX_PROTECT.clear()
             set_rea_roots([])
