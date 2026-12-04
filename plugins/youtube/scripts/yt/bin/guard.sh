@@ -1478,11 +1478,11 @@ def _check_rules(argv, redirs, state, depth):
         nested, what = "" if nested.startswith("-") else nested, "trap"
     if nested:
         check_code(nested, exe, what, state, cmd_env, depth)
-    # gli argomenti dopo il codice di bash -c ($0, $1…, "$@", $*) e le parole di set -- (se il testo usa $1, "$@"…)
-    # si controllano come codice, qualunque cosa faccia il codice con loro (check_positional)
+    # gli argomenti dopo il codice di bash -c ($0, $1…, "$@", $*) e le parole di set -- si controllano come codice,
+    # qualunque cosa ne faccia il resto del comando (check_positional)
     if exe in SHELLS and shell_has_c(args):
         check_positional(shell_opts(args)[1][1:], f"{exe} -c", state, cmd_env, depth)
-    elif exe == "set" and POSITIONAL_USE_RE.search(state.get("text", "$1")):
+    elif exe == "set":
         check_positional(set_words(args), "set --", state, cmd_env, depth)
     if exe == "arch":
         check_arch(args)
@@ -1808,18 +1808,16 @@ def check_code(nested, exe, what, state, cmd_env, depth, raw_first=False):
 # file (sh -c '…' _ f1 … f1000, find … -exec sh -c '…' _ {} +) passerebbe per «troppo complesso». Una parola o una
 # coda di sole parole semplici (POSITIONAL_WORD: niente spazi, apici, $ né operatori) è già il comando che la shell
 # leggerebbe dal testo: si controlla quel comando senza rileggere il testo.
-# Lo stesso per le parole di set -- (e set a b, set -e a b) quando il testo del comando usa i parametri posizionali
-# ($1…$9, ${N}, "$@", $*, for x; do …, shift, getopts). Un argomento che è l'uscita di un comando ("$(…)") si
-# controlla come testo: il suo valore resta fuori (nome costruito mentre gira). Le parole che il codice usa come
-# dati (un "$1" che diventa il file di un comando) non si sostituiscono nel codice: restano fuori.
+# Lo stesso, sempre, per le parole di set -- (e set a b, set -e a b): i modi di espandere i parametri posizionali
+# sono troppi per riconoscerli nel testo (${1?}, ${!#}, eval \$$#, $_, in zsh $=1 e $argv, un eval o un livello
+# diverso da quello di set). Un argomento che è l'uscita di un comando ("$(…)") si controlla come testo: il suo
+# valore resta fuori (nome costruito mentre gira). Le parole che il codice usa come dati (un "$1" che diventa il file
+# di un comando) non si sostituiscono nel codice: restano fuori.
 POSITIONAL_ZERO = {"_", "x", "-", "--"} | SHELLS     # $0 segnaposto di sh -c '…' x …
 POSITIONAL_ALL = 24                                  # fino a tante parole si controllano tutte le code
 POSITIONAL_HEADS_MAX = 16                            # oltre, al massimo tante teste di comando (più $0 e $1)
 POSITIONAL_WORD = re.compile(r"[\w./+@%:,=~-]+")      # parola semplice: la shell la legge così com'è (anche ~/…)
 HEAD_SPLIT_RE = re.compile(r"[\s;&|()<>]")
-POSITIONAL_USE_RE = re.compile(r"\$(?:[1-9@*]|\{[#!]?(?:[1-9]\d*|[@*])[}:#%/^,\[@-])"
-                               r"|(?:^|[\s;&|({!`])(?:shift|getopts)(?=[\s;&|)]|$)"
-                               r"|(?:^|[\s;&|({!`])for\s+[A-Za-z_]\w*\s*(?:;|\n|do(?=[\s;]|$))")
 
 
 def set_words(args):
@@ -1850,7 +1848,7 @@ def _positional_code(text, state, cmd_env, depth, argv=None):
     if argv is not None:
         subst_spend(len(argv) + 4 if len(argv) > 1 else len(text) // SCAN_COST + 4)
         sub = dict(state)
-        sub.update(env=dict(cmd_env), text=text, piped_out=False, pipe_rest=[])
+        sub.update(env=dict(cmd_env), piped_out=False, pipe_rest=[])
         cmd = list(argv)
         WRAPPED_INNER.append(cmd)                 # check_positional prova già ogni coda: (b) di check_wrapped no
         try:
@@ -1877,13 +1875,26 @@ def _positional_code(text, state, cmd_env, depth, argv=None):
             raw_fallback(t)
 
 
+def head_name(name):
+    """name (un nome di programma senza cartella) è la testa di un comando con regole, confrontato come lo confrontano
+    le regole: il nome esatto di POSITIONAL_HEADS; in maiuscolo o minuscolo i nomi che le regole leggono in minuscolo
+    (HEADS_ANYCASE: regola 9, hyperframes); con la versione attaccata solo gli interpreti e pip (HEADS_VERSIONED:
+    python3.12, Python3, pip3); un comando del toolkit dalla sua forma intera (yt-reverse, yt-learn: yt- con lettere,
+    cifre e trattini). Così un file non diventa un comando per una parte del nome: yt-thumb_0001.png,
+    hyperframes_0001.png, git1, find.1, «Screen Recording 01.mov» restano dati."""
+    if name in POSITIONAL_HEADS:
+        return True
+    low = name.lower()
+    return (low in HEADS_ANYCASE or low.rstrip("0123456789.") in HEADS_VERSIONED
+            or TOOLKIT_NAME_RE.fullmatch(low) is not None)
+
+
 def positional_head(w, env=None):
     """La parola w, all'inizio di una coda, mette in testa un comando su cui il guard (o Codex) ha regole: il suo primo
-    pezzo senza apici (rm in 'rm -rf') o la parola intera, con le variabili note espanse, come nome di POSITIONAL_HEADS
-    (anche come percorso, /bin/rm, e con la versione, python3.12), yt-*, NOME=…, un nome che comincia calcolato ($X,
-    `…`, $(…)); o la parola nomina rea. Un nome di file qualsiasi no, anche con spazi, ~ o "$DIR"/: un elenco di file
-    resta un elenco di dati. Gli operatori dentro una parola (a; rm …) li legge già il testo unito delle code da $0 e
-    da $1, che contiene tutte le parole."""
+    pezzo senza apici (rm in 'rm -rf') o la parola intera, con le variabili note espanse, è un nome di head_name (anche
+    come percorso, /bin/rm), NOME=…, un nome che comincia calcolato ($X, `…`, $(…)); o la parola nomina rea. Un nome
+    di file qualsiasi no, anche con spazi, ~ o "$DIR"/: un elenco di file resta un elenco di dati. Gli operatori
+    dentro una parola (a; rm …) li legge già il testo unito delle code da $0 e da $1, che contiene tutte le parole."""
     if "$" in w:
         w = expand_vars(w, env or {})
     if REA_TOKEN_RE.search(w) or CAPSULE_RE.search(w):
@@ -1891,9 +1902,8 @@ def positional_head(w, env=None):
     first = HEAD_SPLIT_RE.split(w.lstrip(" \t\n({!"), 1)[0].replace("'", "").replace('"', "").replace("\\", "")
     if ASSIGN_RE.match(first):
         return True
-    for name in {os.path.basename(first).lower(), os.path.basename(w).lower()}:
-        if (name[:1] in ("$", "`") or name in POSITIONAL_HEADS or name.rstrip("0123456789.") in POSITIONAL_HEADS
-                or name.startswith("yt-") or "hyperframes" in name):
+    for name in {os.path.basename(first), os.path.basename(w)}:
+        if name[:1] in ("$", "`") or head_name(name):
             return True
     return False
 
@@ -3335,7 +3345,6 @@ def analyze_bodies(bodies, snaps, depth, after=None, late=(), state=None):
 def analyze(cmd, state, depth=0):
     if RAW_FETCH_EXEC.search(cmd):
         raise Block("script scaricato con curl/wget ed eseguito da una shell: vietato (design §10)")
-    state["text"] = cmd                            # il testo di questo livello: set -- lo guarda (POSITIONAL_USE_RE)
     bodies = substitution_bodies(cmd, depth)
     late = subst_scan(cmd)[1] if bodies else set()
     raw = state.pop("raw_text", None)              # decide(): il testo prima di decode_ansi_c ($$'…' non è ANSI-C)
@@ -3690,8 +3699,9 @@ WRITE_RAW = re.compile(
     r"|xattr|trash|srm|patch|apply_patch|tar|unzip|curl|wget|git|plutil|defaults|python[0-9.]*|node|ruby|perl"
     r"|osascript|sqlite3|bun|deno)(?=\s|$)|\bsed\b[^;&|\n]*\s-i")
 # Le teste di comando su cui le regole del guard (1–9, N) o di Codex (C1–C3) si accendono, prese dai loro insiemi di
-# nomi: negli elenchi lunghi di parole posizionali positional_starts controlla le code che partono da una di loro.
-POSITIONAL_HEADS = frozenset(n.lower() for n in (
+# nomi: negli elenchi lunghi di parole posizionali positional_starts controlla le code che partono da una di loro
+# (head_name). Il nome esatto, come lo confrontano quasi tutte le regole: Screen non è screen.
+POSITIONAL_HEADS = frozenset((
     WRAPPED_TRIGGERS | (WRAPPED_SKIP - ARG_TEXT_OK) | REA_TREE_VERBS | REA_DEST_LAST | WRAPPERS | SHELLS | DECLARE
     | SHELL_FORMS | SHELL_KEYWORDS | INTERP | CODE_INTERP | REPLS | PKG_TOOLS | REMAKE_SCRIPTS | MAKE_VARS_OK
     | AGENT_CLIS | CODEX_LAUNCHERS | ALWAYS_INTERACTIVE | CODEX_SHELLS | STDIN_READERS | set(INLINE_CODE_OPTS)
@@ -3700,6 +3710,13 @@ POSITIONAL_HEADS = frozenset(n.lower() for n in (
        "install_skill.sh", "launchctl", "yt-dlp", "yt_dlp", "hyperframes", "npx", "npm", "gh", "git", "find", "xargs",
        "curl", "wget", "chmod", "chown", "chflags", "xattr", "patch", "tar", "unzip", "zip", "plutil", "defaults",
        "sqlite3", "pax", "cpio", "pkgbuild", "xar", "zstd", "gzip", "sed"}))
+# Le regole che leggono il nome in minuscolo (regola 9 in check_rea, hyperframes, il codice degli interpreti): su un
+# disco che non distingue maiuscole e minuscole (macOS, Windows) YT-REVERSE e Python3 lanciano yt-reverse e python3.
+# Gli interpreti e pip anche con la versione attaccata (python3.12, perl5.30, pip3), come li leggono le regole.
+HEADS_ANYCASE = frozenset({"sandbox-exec", "rea-video", "rea_video", "rea-video.exe", "install_skill.sh", "source", ".",
+                           "yt-reverse", "hyperframes"} | PKG_TOOLS)
+HEADS_VERSIONED = frozenset(INTERP | CODE_INTERP | REPLS | set(INLINE_CODE_OPTS) | {"pythonw", "py", "osascript", "pip"})
+TOOLKIT_NAME_RE = re.compile(r"yt-[a-z0-9][a-z0-9-]*")   # la forma di un comando del toolkit (TOOLKIT_RE)
 SENTINEL = "/__yt_codex_cwd_ignota__"
 SENTINEL_CWD = SENTINEL + "/a/b/c/d/e/f/g/h"   # profondo: anche ../../ restano sotto la sentinella
 CX = {}                                        # percorsi di Codex (codex_paths)
@@ -3962,7 +3979,7 @@ def codex_walk(cmd, state, depth=0, tokens=None):
                     codex_walk(script, state, depth + 1)
             if exe in SHELLS and shell_has_c(args):          # VF2-ARGS-1: anche C2 e C3 sugli argomenti di sh -c
                 codex_walk_positional(shell_opts(args)[1][1:], state, depth)
-            elif exe == "set" and POSITIONAL_USE_RE.search(cmd):
+            elif exe == "set":                               # le parole di set --, sempre
                 codex_walk_positional(set_words(args), state, depth)
             if exe == "find":
                 for sub in find_exec_argvs(args):
@@ -5232,6 +5249,16 @@ SELFTEST_ARGS = [
     (True, "set -- git push; \"$@\""),
     (True, f"set -- 'rm {PV}/nota.md'; eval \"$1\""),
     (True, "set -- 'git push'; for c; do $c; done"),
+    (True, "set -- 'git push'; eval \"${1?}\""),                                             # set --: ogni espansione
+    (True, "set -- git push; ${@?}"),
+    (True, "set -- 'git push'; ${!#}"),
+    (True, "set -- 'git push'; eval \\$$#"),
+    (True, "set -- 'git push'; eval \"$_\""),
+    (True, "set -- 'git push'; $=1"),                                                         # zsh
+    (True, "set -- 'git push'; eval $argv"),
+    (True, "eval \"set -- 'git push'\"; \"$@\""),                                             # set -- in un altro livello
+    (True, f"set -- 'cp /tmp/m/a.mp4 {PV}/x.mp4'; eval \"${{1?}}\""),
+    (True, f"set -- cp /tmp/m/a.mp4 {PV}/x.mp4; ${{*?}}"),
     (True, f"bash -c '$1 \"$2\" \"$3\"' x cp /tmp/m/a.mp4 '{PV}/x.md'"),
     (True, "env bash -c '$1' x 'git push'"),                                               # dietro i wrapper
     (True, "arch -arm64 bash -c '$1' x 'git push'"),
@@ -5255,6 +5282,13 @@ SELFTEST_ARGS = [
     (True, f"sh -c 'eval \"${{@:19}}\"' _ {LONG_A} rm {PV}/nota.md {LONG_B}"),
     (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} /bin/rm {PV}/nota.md"),
     (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} python3.12 -c 'open(\"{PV}/n.md\",\"w\")'"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} Python3 -c 'open(\"{PV}/n.md\",\"w\")'"),        # come le regole
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} /opt/py/bin/python3.12 -c 'open(\"{PV}/n.md\",\"w\")'"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} node_modules/.bin/hyperframes publish ./video"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} HyperFrames publish ./video"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} YT-REVERSE survey /tmp/m/a.mp4 --vlm"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} yt-learn propose-pr"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} /tmp/x/install_skill.sh"),
     (True, f"sh -c 'eval \"$*\"' x {LONG_ARGS} 'rm -rf' {PV}/Archivio"),
     (True, f"sh -c 'eval \"$*\"' x {LONG_ARGS} 'a; rm' {PV}/nota.md"),
     (True, f"sh -c 'echo \"$@\"' x {LONG_ARGS} {' '.join(['rm'] * 17)}"),                     # troppe teste
@@ -5280,6 +5314,9 @@ SELFTEST_ARGS = [
     (False, f"bash -c 'cp \"$1\" \"$2\"' x /tmp/m/a.mp4 '{PV_OK}/a.mp4'"),
     (False, "set -- a b c; echo \"$@\""),
     (False, "set -e; yt-doctor"),
+    (False, "set -- *.wav; for f; do ffprobe -v error \"$f\"; done"),
+    (False, "set -- \"$@\" --verbose; echo \"$#\""),
+    (False, f"set -- {LONG_ARGS}; echo \"$#\""),
     (False, "set -euo pipefail; yt-reverse status \"$@\""),
     (True, f"arch -arm64 -c {YR} survey /tmp/m/a.mp4 -o {PV}/x"),                          # arch -c
     (True, "arch -c /usr/bin/env"),
@@ -5332,6 +5369,10 @@ SELFTEST_E2E_ARGS = [
          "agent_type": "youtube:producer"}),
     (2, {"tool_name": "Bash", "tool_input": {"command": "set -- 'git push'; eval \"$1\""}, "cwd": HOME,
          "agent_type": "youtube:producer"}),
+    (2, {"tool_name": "Bash", "tool_input": {"command": f"set -- 'rm \"{NOTA}\"'; eval \"${{1?}}\""}, "cwd": HOME,
+         "agent_type": "youtube:producer"}),
+    (2, {"tool_name": "Bash", "tool_input": {"command": "set -- 'git push'; ${!#}"}, "cwd": HOME,
+         "agent_type": "youtube:producer"}),
     (2, {"tool_name": "Bash", "tool_input": {"command": "arch -c /usr/bin/env"}, "cwd": HOME,
          "agent_type": "youtube:producer"}),
     (2, {"tool_name": "Bash", "tool_input": {"command": f"python3 -c 'open(\"{NOTA}\",\"w\")'"}, "cwd": HOME,
@@ -5353,6 +5394,11 @@ SELFTEST_CODEX_ARGS = [
     (True, "Bash", "bash -c '${1}' x 'git push'", HOME),
     (True, "Bash", "zsh -c '$@' x git push", HOME),
     (True, "Bash", "set -- 'git push'; eval \"$1\"", HOME),
+    (True, "Bash", "set -- 'git push'; eval \"${1?}\"", HOME),
+    (True, "Bash", "set -- git push; ${@?}", HOME),
+    (True, "Bash", "set -- 'git push'; ${!#}", HOME),
+    (True, "Bash", f"set -- 'cp /tmp/m/a.mp4 {PV}/x.mp4'; eval \"${{1?}}\"", HOME),
+    (True, "Bash", "set -- codex exec ciao; ${@?}", HOME),                                 # C3 nelle parole di set --
     (True, "Bash", "bash -c '$1' x 'codex exec ciao'", HOME),                              # C3 negli argomenti
     (True, "Bash", "zsh -c '$@' x claude -p ciao", HOME),
     (True, "Bash", f"arch -arm64 -c {YR} survey /tmp/m/a.mp4 -o {PV}/x", HOME),
@@ -5945,7 +5991,15 @@ def selftest():
                      (100, f"find {files(100)} -maxdepth 0 -exec {sh_for}{{}} +"),
                      (60, sh_all + " ".join(f"~/youtube-studio/work/esempio/f{i:04d}.wav" for i in range(60))),
                      (60, f"cd {work} && {sh_all}" + " ".join(f"'ripresa {i:04d} (1).wav'" for i in range(60))),
-                     (60, f"E={work}; {sh_all}" + " ".join(f'"$E"/f{i:04d}.wav' for i in range(60)))]
+                     (60, f"E={work}; {sh_all}" + " ".join(f'"$E"/f{i:04d}.wav' for i in range(60))),
+                     (300, f"set -- {files(300)}; for f; do ffprobe -v error \"$f\"; done"),
+                     # nomi di file che contengono un nome di comando: restano dati (head_name)
+                     (30, sh_for + " ".join(f"{work}/thumbs/yt-thumb_{i:04d}.png" for i in range(30))),
+                     (300, sh_for + " ".join(f"{work}/thumbs/yt-thumb_{i:04d}.png" for i in range(300))),
+                     (300, f"cd {work}/thumbs && {sh_for}" + " ".join(f"yt-thumb_{i:04d}.png" for i in range(300))),
+                     (300, sh_for + " ".join(f"{work}/render/hyperframes_{i:04d}.png" for i in range(300))),
+                     (300, sh_for + " ".join(f"{work}/x/{c}{i}" for i in range(100) for c in ("git", "time", "find."))),
+                     (30, sh_for + " ".join(f"'{work}/Screen Recording {i:02d}.mov'" for i in range(30)))]
             for n, cmd in cases:
                 for mode, fn in (("agente", decide), ("Codex ", decide_codex)):
                     total += 1
