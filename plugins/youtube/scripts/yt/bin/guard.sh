@@ -1967,18 +1967,24 @@ def check_positional(words, what, state, cmd_env, depth):
 
 
 # arch -c (come env -i ed exec -c): lancia il programma con l'ambiente vuoto, cioè senza HOME e le altre variabili
-# protette. Le opzioni di arch stanno prima del programma; -arch, -d ed -e prendono un valore, ogni altra opzione è il
-# nome di un'architettura (-arm64, -x86_64…). arch non ha --clean.
-ARCH_VALUE_OPTS = {"-arch", "-d", "-e"}
+# protette. Le opzioni di arch stanno prima del programma (la prima parola senza trattino) e arch le legge come
+# getopt_long_only: con uno o due trattini (-c e --c, -arch e --arch), il valore nella parola dopo o dopo = (-arch
+# arm64, --arch=arm64, -d NOME, -e=NOME=…); arch, d ed e prendono un valore, ogni altra opzione è il nome di
+# un'architettura (-arm64, --x86_64…). arch non ha --clean. Si blocca c in ogni grafia prima del programma, anche nel
+# posto di un valore (-d -c: nel dubbio).
+ARCH_VALUE_OPTS = {"arch", "d", "e"}
 
 
 def check_arch(args):
-    i = 0
-    while i < len(args) and args[i].startswith("-"):
-        if args[i] == "-c":
+    i, n = 0, len(args)
+    while i < n and args[i].startswith("-"):
+        name = args[i].lstrip("-")
+        if name.split("=", 1)[0] == "c":
             raise Block("arch -c: lancia il programma con l'ambiente vuoto, cioè senza HOME e le altre variabili "
                         "protette (regola 9)")
-        i += 2 if args[i] in ARCH_VALUE_OPTS else 1
+        i += 1
+        if name in ARCH_VALUE_OPTS and i < n and not args[i].startswith("-"):
+            i += 1                                # il valore (-arch arm64, -d NOME) non è il programma
 
 
 # Codice di un interprete scritto nel comando (python -c, python - o python che legge uno here-doc, node -e/-p/--eval/
@@ -5431,6 +5437,20 @@ SELFTEST_CODEX_ARGS = [
     (True, "Bash", f"sh -c '\"${{@:19}}\"' _ {LONG_A} git push {LONG_B}", HOME),
     (False, "Bash", f"sh -c 'for f; do ffprobe -v error \"$f\"; done' _ {LONG_ARGS}", HOME),
 ]
+# Chiusura del giro 3 (vault semplice di prova /tmp/pv): arch -c in ogni grafia che arch accetta
+SELFTEST_ROUND3 = [
+    (True, f"arch --arch arm64 -c {YR} survey /tmp/m/a.mp4 -o {PV}/x"),
+    (True, "arch -arm64 --c /usr/bin/env"),
+    (True, "arch -arm64 --e A=1 -c /usr/bin/env"),
+    (True, "arch -arm64 --d FOO -c /usr/bin/env"),
+    (True, "arch --arch=arm64 -d -c /usr/bin/env"),
+    (False, "arch --arch arm64 yt-doctor"),
+    (False, "arch --arch=arm64 -e A=1 python3 -c 'print(1)'"),
+]
+SELFTEST_CODEX_ROUND3 = [
+    (True, "Bash", "arch -arm64 --c /usr/bin/env", HOME),
+    (False, "Bash", "arch --arch arm64 yt-doctor", HOME),
+]
 
 def _case(want, cmd):
     try:
@@ -6022,6 +6042,36 @@ def selftest():
         finally:
             CODEX_PROTECT.clear()
             set_rea_roots([])
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+    print("· chiusura (giro 3): arch -c in ogni grafia (vault semplice /tmp/pv); anche nel thread acceso di Codex")
+    set_paths(PV, TEST_STUDIO, [PV_OK])
+    for want, cmd in SELFTEST_ROUND3:
+        total += 1
+        fails += not _case(want, cmd)
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = {k: os.environ.get(k) for k in ("GUARD_DATA", "GUARD_CODEX_DIR")}
+        os.environ["GUARD_DATA"] = os.path.join(tmp, "data")
+        os.environ["GUARD_CODEX_DIR"] = os.path.join(tmp, "guard")
+        try:
+            codex_paths(TEST_STUDIO)
+            set_paths(PV, TEST_STUDIO, [PV_OK])
+            for want, tool, text, cwd in SELFTEST_CODEX_ROUND3:
+                total += 1
+                try:
+                    decide_codex({"tool_name": tool, "tool_input": {"command": text}, "cwd": cwd})
+                    got, why = False, ""
+                except Block as b:
+                    got, why = True, str(b)
+                ok = got == want
+                fails += not ok
+                print(f"{'ok ' if ok else 'ERR'} {'BLOCCA' if got else 'passa '}  {tool:11} {text[:76]!r}"
+                      + (f"\n        → {why[:160]}" if got else ""))
+        finally:
+            CODEX_PROTECT.clear()
             for k, v in saved.items():
                 if v is None:
                     os.environ.pop(k, None)
