@@ -85,7 +85,9 @@
 #      coproc, find -exec, xargs…) arrivano al codice come $0, $1…, "$@" e $*: si controllano come comandi (ogni
 #      parola, e ogni coda di parole come comando e come testo unito), qualunque cosa faccia il codice; così le parole
 #      di `set -- …` quando il comando usa $1, "$@", $*, `for x;`, shift o getopts. Un argomento che è l'uscita di un
-#      comando (`"$(…)"`) si controlla come testo. Anche i comandi che git lancia valgono come `bash -c`: rebase --exec|-x,
+#      comando (`"$(…)"`) si controlla come testo; oltre 24 parole, le code partono da $0, da $1 e dalle parole che
+#      sono un comando con regole. Restano fuori le parole che il codice usa come dati o rimette in un altro ordine
+#      (un "$1" che diventa il file di cp o rm). Anche i comandi che git lancia valgono come `bash -c`: rebase --exec|-x,
 #      bisect run, submodule foreach, filter-branch --*-filter, difftool -x, --upload-pack|--receive-pack|--exec, URL
 #      ext::, alias con ! e le chiavi che sono un comando (core.pager, pager.*, core.editor, sequence.editor,
 #      core.sshCommand, diff.external, filtri, credential.helper…) date con -c, clone -c, git config o
@@ -131,7 +133,7 @@
 set -u
 
 case "${1:-}" in
-  -h|--help) sed -n '2,130p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,132p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 
 if [ "${1:-}" = "--codex" ]; then

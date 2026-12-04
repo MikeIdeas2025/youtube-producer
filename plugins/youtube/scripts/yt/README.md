@@ -220,16 +220,18 @@ annidamento o oltre il budget di lavoro dell'analisi il comando è bloccato); `l
 perl, ruby o node) verso originali, vault, cartelle sincronizzate o stato di rea; `find` che esegue o passa avanti quello
 che trova nello stato di rea; `sandbox-exec`; `arch -c` (svuota l'ambiente). Gli argomenti di `bash -c` (`$1`, `"$@"`,
 `$*`…, anche dietro `env`, `arch`, `nohup`, `coproc`, `find -exec`, `xargs` e negli alias di git con `!`) e le parole
-di `set --` si controllano come comandi, qualunque cosa ne faccia il codice. Il codice di un interprete scritto nel
-comando (`python -c`, `python -` o uno here-doc letto da python, `node -e`, `perl -e`, `ruby -e`, `php -r`,
-`osascript -e`, `Rscript -e`, `deno eval`, `bun -e`) non nomina il vault fuori dalle cartelle `vault.deliverables`, una
-cartella `.obsidian`, `Library/Mobile Documents` o `Library/CloudStorage`. È un controllo sul testo: restano fuori il
-codice di un interprete che costruisce il percorso mentre gira (o gli arriva da un file, da una pipe o da `<<<`), il
-codice scritto in un file e poi lanciato (anche config e hook di git) e i nomi costruiti mentre un programma gira
-(anche un argomento che è l'uscita di un comando, `"$(…)"`); con queste forme possono passare anche scritture nel
-vault. Per vault, cartelle sincronizzate e rete la difesa vera è `yt-reverse`, che fa scrivere a rea solo file nuovi
-(un hard link messo nella cartella non viene riscritto) e su macOS si chiude in una sandbox del sistema con tutti i
-processi che lancia. Dentro un'altra sandbox (Codex, Claude Code con
+di `set --` si controllano come comandi, qualunque cosa ne faccia il codice (oltre 24 parole, le code che partono da
+`$0`, `$1` o da un comando che il guard conosce: un elenco di mille file resta un controllo lineare). Il codice di un
+interprete scritto nel comando (`python -c`, `python -` o uno here-doc letto da python, `node -e`, `perl -e`, `ruby -e`,
+`php -r`, `osascript -e`, `Rscript -e`, `deno eval`, `bun -e`) non nomina il vault fuori dalle cartelle
+`vault.deliverables`, una cartella `.obsidian`, `Library/Mobile Documents` o `Library/CloudStorage`. È un controllo sul
+testo: restano fuori il codice di un interprete che costruisce il percorso mentre gira (o gli arriva da un file, da una
+pipe o da `<<<`), il codice scritto in un file e poi lanciato (anche config e hook di git), i nomi costruiti mentre un
+programma gira (anche un argomento che è l'uscita di un comando, `"$(…)"`) e le parole che il codice di `bash -c` usa
+come dati o rimette in un altro ordine (un percorso che arriva a un comando come `"$1"`); con queste forme possono
+passare anche scritture nel vault. Per vault, cartelle sincronizzate e rete la difesa vera è `yt-reverse`, che fa
+scrivere a rea solo file nuovi (un hard link messo nella cartella non viene riscritto) e su macOS si chiude in una
+sandbox del sistema con tutti i processi che lancia. Dentro un'altra sandbox (Codex, Claude Code con
 la sandbox accesa), dove non può aggiungere la sua, parte solo se il sistema conferma che quella sandbox non lascia
 scrivere nei vault, nelle cartelle `vault.deliverables` e in `Library/Mobile Documents` e `Library/CloudStorage`
 (altrimenti exit 2); lì resta lo spazio di pochi microsecondi tra il controllo di `ffmpeg -n` e la sua apertura.
