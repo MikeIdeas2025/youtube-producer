@@ -85,10 +85,10 @@
 #      coproc, find -exec, xargs…) arrivano al codice come $0, $1…, "$@" e $*: si controllano come comandi (ogni
 #      parola, e ogni coda di parole come comando e come testo unito), qualunque cosa faccia il codice; così, sempre,
 #      le parole di `set -- …`. Un argomento che è l'uscita di un comando (`"$(…)"`) si controlla come testo; oltre 24
-#      parole, le code partono da $0, da $1 e dalle parole che sono il nome intero di un comando con regole, non una
-#      parte del nome di un file (più di 16 di queste: bloccato come troppo complesso). Restano fuori le parole che il
-#      codice usa come dati o rimette in un altro ordine (un "$1" che diventa il file di cp o rm). Anche i comandi che
-#      git lancia valgono come `bash -c`: rebase --exec|-x,
+#      parole, le code partono da $0, da $1 e dalle parole che sono, o hanno come primo pezzo prima di uno spazio, il
+#      nome intero di un comando con regole (yt-thumb_01.png o git1 no, 'time lapse.mp4' sì; più di 16: bloccato come
+#      troppo complesso). Restano fuori le parole che il codice usa come dati o rimette in un altro ordine (un "$1" che
+#      diventa il file di cp o rm). Anche i comandi che git lancia valgono come `bash -c`: rebase --exec|-x,
 #      bisect run, submodule foreach, filter-branch --*-filter, difftool -x, --upload-pack|--receive-pack|--exec, URL
 #      ext::, alias con ! e le chiavi che sono un comando (core.pager, pager.*, core.editor, sequence.editor,
 #      core.sshCommand, diff.external, filtri, credential.helper…) date con -c, clone -c, git config o
@@ -1875,26 +1875,28 @@ def _positional_code(text, state, cmd_env, depth, argv=None):
             raw_fallback(t)
 
 
-def head_name(name):
-    """name (un nome di programma senza cartella) è la testa di un comando con regole, confrontato come lo confrontano
-    le regole: il nome esatto di POSITIONAL_HEADS; in maiuscolo o minuscolo i nomi che le regole leggono in minuscolo
-    (HEADS_ANYCASE: regola 9, hyperframes); con la versione attaccata solo gli interpreti e pip (HEADS_VERSIONED:
-    python3.12, Python3, pip3); un comando del toolkit dalla sua forma intera (yt-reverse, yt-learn: yt- con lettere,
-    cifre e trattini). Così un file non diventa un comando per una parte del nome: yt-thumb_0001.png,
-    hyperframes_0001.png, git1, find.1, «Screen Recording 01.mov» restano dati."""
-    if name in POSITIONAL_HEADS:
-        return True
+def head_name(name, anycase=True):
+    """name (un nome di programma senza cartella) è la testa di un comando con regole: un nome di POSITIONAL_HEADS, in
+    maiuscolo o minuscolo (su un disco che non distingue le maiuscole, macOS o Windows, ENV lancia env) o, con
+    anycase falso, esatto salvo i nomi che le regole stesse leggono in minuscolo (HEADS_ANYCASE: regola 9); con la
+    versione attaccata solo gli interpreti e pip (HEADS_VERSIONED: python3.12, Python3, pip3); un comando del toolkit
+    dalla sua forma intera (yt-reverse, yt-learn: yt- con lettere, cifre e trattini); hyperframes anche dentro un nome
+    (come la regola 1), ma non in un file di dati (.png, .mp4…). Così un file non diventa un comando per una parte del
+    nome: yt-thumb_0001.png, hyperframes_0001.png, git1, find.1 restano dati."""
     low = name.lower()
-    return (low in HEADS_ANYCASE or low.rstrip("0123456789.") in HEADS_VERSIONED
-            or TOOLKIT_NAME_RE.fullmatch(low) is not None)
+    return (name in POSITIONAL_HEADS or (anycase and low in POSITIONAL_HEADS) or low in HEADS_ANYCASE
+            or low.rstrip("0123456789.") in HEADS_VERSIONED or TOOLKIT_NAME_RE.fullmatch(low) is not None
+            or ("hyperframes" in low and not DATA_EXT_RE.search(low)))
 
 
 def positional_head(w, env=None):
     """La parola w, all'inizio di una coda, mette in testa un comando su cui il guard (o Codex) ha regole: il suo primo
     pezzo senza apici (rm in 'rm -rf') o la parola intera, con le variabili note espanse, è un nome di head_name (anche
-    come percorso, /bin/rm), NOME=…, un nome che comincia calcolato ($X, `…`, $(…)); o la parola nomina rea. Un nome
-    di file qualsiasi no, anche con spazi, ~ o "$DIR"/: un elenco di file resta un elenco di dati. Gli operatori
-    dentro una parola (a; rm …) li legge già il testo unito delle code da $0 e da $1, che contiene tutte le parole."""
+    come percorso, /bin/rm), NOME=…, un nome che comincia calcolato ($X, `…`, $(…)); o la parola nomina rea. Il primo
+    pezzo di una parola con spazi (diventa un comando solo spezzato, $1 senza virgolette) si confronta esatto:
+    «Screen Recording 01.mov», il nome delle registrazioni dello schermo del Mac, resta un file. Un nome di file
+    qualsiasi no, anche con spazi, ~ o "$DIR"/: un elenco di file resta un elenco di dati. Gli operatori dentro una
+    parola (a; rm …) li legge già il testo unito delle code da $0 e da $1, che contiene tutte le parole."""
     if "$" in w:
         w = expand_vars(w, env or {})
     if REA_TOKEN_RE.search(w) or CAPSULE_RE.search(w):
@@ -1902,8 +1904,9 @@ def positional_head(w, env=None):
     first = HEAD_SPLIT_RE.split(w.lstrip(" \t\n({!"), 1)[0].replace("'", "").replace('"', "").replace("\\", "")
     if ASSIGN_RE.match(first):
         return True
+    whole = not re.search(r"\s", w)
     for name in {os.path.basename(first), os.path.basename(w)}:
-        if name[:1] in ("$", "`") or head_name(name):
+        if name[:1] in ("$", "`") or head_name(name, whole):
             return True
     return False
 
@@ -3700,7 +3703,7 @@ WRITE_RAW = re.compile(
     r"|osascript|sqlite3|bun|deno)(?=\s|$)|\bsed\b[^;&|\n]*\s-i")
 # Le teste di comando su cui le regole del guard (1–9, N) o di Codex (C1–C3) si accendono, prese dai loro insiemi di
 # nomi: negli elenchi lunghi di parole posizionali positional_starts controlla le code che partono da una di loro
-# (head_name). Il nome esatto, come lo confrontano quasi tutte le regole: Screen non è screen.
+# (head_name).
 POSITIONAL_HEADS = frozenset((
     WRAPPED_TRIGGERS | (WRAPPED_SKIP - ARG_TEXT_OK) | REA_TREE_VERBS | REA_DEST_LAST | WRAPPERS | SHELLS | DECLARE
     | SHELL_FORMS | SHELL_KEYWORDS | INTERP | CODE_INTERP | REPLS | PKG_TOOLS | REMAKE_SCRIPTS | MAKE_VARS_OK
@@ -3714,9 +3717,10 @@ POSITIONAL_HEADS = frozenset((
 # disco che non distingue maiuscole e minuscole (macOS, Windows) YT-REVERSE e Python3 lanciano yt-reverse e python3.
 # Gli interpreti e pip anche con la versione attaccata (python3.12, perl5.30, pip3), come li leggono le regole.
 HEADS_ANYCASE = frozenset({"sandbox-exec", "rea-video", "rea_video", "rea-video.exe", "install_skill.sh", "source", ".",
-                           "yt-reverse", "hyperframes"} | PKG_TOOLS)
+                           "yt-reverse", "hyperframes", "git"} | PKG_TOOLS | REMAKE_SCRIPTS)
 HEADS_VERSIONED = frozenset(INTERP | CODE_INTERP | REPLS | set(INLINE_CODE_OPTS) | {"pythonw", "py", "osascript", "pip"})
 TOOLKIT_NAME_RE = re.compile(r"yt-[a-z0-9][a-z0-9-]*")   # la forma di un comando del toolkit (TOOLKIT_RE)
+DATA_EXT_RE = re.compile(r"\.(?!(?:exe|cmd|bat|com|ps1|js|mjs|cjs|sh|py)$)[a-z][a-z0-9]{0,7}$")   # .png sì, .cmd no
 SENTINEL = "/__yt_codex_cwd_ignota__"
 SENTINEL_CWD = SENTINEL + "/a/b/c/d/e/f/g/h"   # profondo: anche ../../ restano sotto la sentinella
 CX = {}                                        # percorsi di Codex (codex_paths)
@@ -5289,6 +5293,8 @@ SELFTEST_ARGS = [
     (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} YT-REVERSE survey /tmp/m/a.mp4 --vlm"),
     (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} yt-learn propose-pr"),
     (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} /tmp/x/install_skill.sh"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} ENV --unset=\"$(printf YT_CONFIG)\" yt-doctor"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} node_modules/.bin/hyperframes.cmd publish ./video"),
     (True, f"sh -c 'eval \"$*\"' x {LONG_ARGS} 'rm -rf' {PV}/Archivio"),
     (True, f"sh -c 'eval \"$*\"' x {LONG_ARGS} 'a; rm' {PV}/nota.md"),
     (True, f"sh -c 'echo \"$@\"' x {LONG_ARGS} {' '.join(['rm'] * 17)}"),                     # troppe teste
