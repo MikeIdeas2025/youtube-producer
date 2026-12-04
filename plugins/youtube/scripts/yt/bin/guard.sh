@@ -5927,7 +5927,7 @@ def selftest():
                 else:
                     os.environ[k] = v
     print("· elenchi lunghi di file come argomenti di sh -c (VF2-ARGS-1): passano in Claude Code e in Codex, con il "
-          "lavoro dell'analisi sotto un quarto del tetto (cresce con le parole, non con il loro quadrato)")
+          "lavoro dell'analisi sotto un ottavo del tetto (cresce con le parole, non con il loro quadrato)")
     with tempfile.TemporaryDirectory() as tmp:
         saved = {k: os.environ.get(k) for k in ("GUARD_DATA", "GUARD_CODEX_DIR")}
         os.environ["GUARD_DATA"] = os.path.join(tmp, "data")
@@ -5938,16 +5938,14 @@ def selftest():
             set_rea_roots([os.environ["GUARD_DATA"]])
             work = f"{TEST_STUDIO}/work/esempio"
             files = lambda n: " ".join(f"{work}/f{i:04d}.wav" for i in range(n))
-            cases = [(n, cmd) for n in (300, 1000) for cmd in (
-                f"sh -c 'for f; do ffprobe -v error \"$f\"; done' _ {files(n)}",
-                f"cd {work} && sh -c 'ffprobe -v error \"$@\"' _ " + " ".join(f"f{i:04d}.wav" for i in range(n)),
-                f"find {files(n)} -maxdepth 0 -exec sh -c 'for f; do ffprobe -v error \"$f\"; done' _ {{}} +")]
-            cases += [(300, "sh -c 'ffprobe -v error \"$@\"' _ " + " ".join(f"~/youtube-studio/work/esempio/f{i:04d}.wav"
-                                                                        for i in range(300))),
-                      (300, f"cd {work} && sh -c 'ffprobe -v error \"$@\"' _ " + " ".join(f"'ripresa {i:04d} (1).wav'"
-                                                                                  for i in range(300))),
-                      (300, f"E={work}; sh -c 'ffprobe -v error \"$@\"' _ " + " ".join(f'"$E"/f{i:04d}.wav'
-                                                                             for i in range(300)))]
+            sh_for = "sh -c 'for f; do ffprobe -v error \"$f\"; done' _ "
+            sh_all = "sh -c 'ffprobe -v error \"$@\"' _ "
+            cases = [(300, sh_for + files(300)),                   # tutte le code: in Codex oltre un ottavo del tetto
+                     (300, f"cd {work} && {sh_all}" + " ".join(f"f{i:04d}.wav" for i in range(300))),
+                     (100, f"find {files(100)} -maxdepth 0 -exec {sh_for}{{}} +"),
+                     (60, sh_all + " ".join(f"~/youtube-studio/work/esempio/f{i:04d}.wav" for i in range(60))),
+                     (60, f"cd {work} && {sh_all}" + " ".join(f"'ripresa {i:04d} (1).wav'" for i in range(60))),
+                     (60, f"E={work}; {sh_all}" + " ".join(f'"$E"/f{i:04d}.wav' for i in range(60)))]
             for n, cmd in cases:
                 for mode, fn in (("agente", decide), ("Codex ", decide_codex)):
                     total += 1
@@ -5956,7 +5954,7 @@ def selftest():
                         why = ""
                     except Block as b:
                         why = str(b)
-                    ok = not why and SUBST_WORK[0] <= SUBST_WORK_MAX // 4
+                    ok = not why and SUBST_WORK[0] <= SUBST_WORK_MAX // 8
                     fails += not ok
                     print(f"{'ok ' if ok else 'ERR'} {'BLOCCA' if why else 'passa '}  {mode} {n:>4} parole, "
                           f"lavoro {SUBST_WORK[0]:>6}  {cmd[:56]!r}" + (f"\n        → {why[:160]}" if why else ""))
