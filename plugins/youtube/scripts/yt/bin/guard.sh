@@ -5998,13 +5998,14 @@ def selftest():
                      (60, sh_all + " ".join(f"~/youtube-studio/work/esempio/f{i:04d}.wav" for i in range(60))),
                      (60, f"cd {work} && {sh_all}" + " ".join(f"'ripresa {i:04d} (1).wav'" for i in range(60))),
                      (60, f"E={work}; {sh_all}" + " ".join(f'"$E"/f{i:04d}.wav' for i in range(60))),
-                     (300, f"set -- {files(300)}; for f; do ffprobe -v error \"$f\"; done"),
-                     # nomi di file che contengono un nome di comando: restano dati (head_name)
+                     (30, f"set -- {files(30)}; for f; do ffprobe -v error \"$f\"; done"),
+                     # nomi di file che contengono un nome di comando: restano dati (head_name); oltre 24 parole
+                     # bastano 30 per la strada degli elenchi lunghi, 300 solo per yt-thumb (lavoro lineare)
                      (30, sh_for + " ".join(f"{work}/thumbs/yt-thumb_{i:04d}.png" for i in range(30))),
                      (300, sh_for + " ".join(f"{work}/thumbs/yt-thumb_{i:04d}.png" for i in range(300))),
-                     (300, f"cd {work}/thumbs && {sh_for}" + " ".join(f"yt-thumb_{i:04d}.png" for i in range(300))),
-                     (300, sh_for + " ".join(f"{work}/render/hyperframes_{i:04d}.png" for i in range(300))),
-                     (300, sh_for + " ".join(f"{work}/x/{c}{i}" for i in range(100) for c in ("git", "time", "find."))),
+                     (30, f"cd {work}/thumbs && {sh_for}" + " ".join(f"yt-thumb_{i:04d}.png" for i in range(30))),
+                     (30, sh_for + " ".join(f"{work}/render/hyperframes_{i:04d}.png" for i in range(30))),
+                     (30, sh_for + " ".join(f"{work}/x/{c}{i}" for i in range(10) for c in ("git", "time", "find."))),
                      (30, sh_for + " ".join(f"'{work}/Screen Recording {i:02d}.mov'" for i in range(30)))]
             for n, cmd in cases:
                 for mode, fn in (("agente", decide), ("Codex ", decide_codex)):
