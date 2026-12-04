@@ -1880,13 +1880,34 @@ def head_name(name, anycase=True):
     maiuscolo o minuscolo (su un disco che non distingue le maiuscole, macOS o Windows, ENV lancia env) o, con
     anycase falso, esatto salvo i nomi che le regole stesse leggono in minuscolo (HEADS_ANYCASE: regola 9); con la
     versione attaccata solo gli interpreti e pip (HEADS_VERSIONED: python3.12, Python3, pip3); un comando del toolkit
-    dalla sua forma intera (yt-reverse, yt-learn: yt- con lettere, cifre e trattini); hyperframes anche dentro un nome
-    (come la regola 1), ma non in un file di dati (.png, .mp4…). Così un file non diventa un comando per una parte del
-    nome: yt-thumb_0001.png, hyperframes_0001.png, git1, find.1 restano dati."""
+    che esiste (toolkit_head: yt-reverse, yt-learn…); hyperframes anche dentro un nome (come la regola 1), ma non in
+    un file di dati (.png, .mp4…). Così un file non diventa un comando per una parte o per la forma del nome:
+    yt-thumb_0001.png, yt-clip-07, hyperframes_0001.png, git1, find.1 restano dati."""
     low = name.lower()
     return (name in POSITIONAL_HEADS or (anycase and low in POSITIONAL_HEADS) or low in HEADS_ANYCASE
-            or low.rstrip("0123456789.") in HEADS_VERSIONED or TOOLKIT_NAME_RE.fullmatch(low) is not None
+            or low.rstrip("0123456789.") in HEADS_VERSIONED or toolkit_head(low)
             or ("hyperframes" in low and not DATA_EXT_RE.search(low)))
+
+
+_TOOLKIT_HEADS = []
+
+
+def toolkit_head(low):
+    """low (un nome in minuscolo) è un comando del toolkit: uno dei lanciatori yt-* nelle cartelle bin del plugin
+    (bin/ e scripts/yt/bin/, letti una volta; anche senza l'estensione, yt-reverse.cmd). Se non si leggono vale la
+    forma (TOOLKIT_NAME_RE)."""
+    if not _TOOLKIT_HEADS:
+        root, names = os.environ.get("GUARD_PLUGIN_ROOT") or "", set()
+        for d in ((os.path.join(root, "bin"), os.path.join(root, "scripts", "yt", "bin")) if root else ()):
+            try:
+                names |= {n for f in os.listdir(d) for n in (f.lower(), os.path.splitext(f.lower())[0])
+                          if n.startswith("yt-")}
+            except OSError:
+                pass
+        _TOOLKIT_HEADS.append(frozenset(names))
+    if _TOOLKIT_HEADS[0]:
+        return low in _TOOLKIT_HEADS[0]
+    return TOOLKIT_NAME_RE.fullmatch(low) is not None
 
 
 def positional_head(w, env=None):
@@ -3725,7 +3746,8 @@ POSITIONAL_HEADS = frozenset((
 HEADS_ANYCASE = frozenset({"sandbox-exec", "rea-video", "rea_video", "rea-video.exe", "install_skill.sh", "source", ".",
                            "yt-reverse", "hyperframes", "git"} | PKG_TOOLS | REMAKE_SCRIPTS)
 HEADS_VERSIONED = frozenset(INTERP | CODE_INTERP | REPLS | set(INLINE_CODE_OPTS) | {"pythonw", "py", "osascript", "pip"})
-TOOLKIT_NAME_RE = re.compile(r"yt-[a-z0-9][a-z0-9-]*")   # la forma di un comando del toolkit (TOOLKIT_RE)
+# la forma di un comando del toolkit (TOOLKIT_RE): per le teste vale se le cartelle bin del plugin non si leggono
+TOOLKIT_NAME_RE = re.compile(r"yt-[a-z0-9][a-z0-9-]*")
 DATA_EXT_RE = re.compile(r"\.(?!(?:exe|cmd|bat|com|ps1|js|mjs|cjs|sh|py)$)[a-z][a-z0-9]{0,7}$")   # .png sì, .cmd no
 SENTINEL = "/__yt_codex_cwd_ignota__"
 SENTINEL_CWD = SENTINEL + "/a/b/c/d/e/f/g/h"   # profondo: anche ../../ restano sotto la sentinella
@@ -5437,7 +5459,9 @@ SELFTEST_CODEX_ARGS = [
     (True, "Bash", f"sh -c '\"${{@:19}}\"' _ {LONG_A} git push {LONG_B}", HOME),
     (False, "Bash", f"sh -c 'for f; do ffprobe -v error \"$f\"; done' _ {LONG_ARGS}", HOME),
 ]
-# Chiusura del giro 3 (vault semplice di prova /tmp/pv): arch -c in ogni grafia che arch accetta
+# Chiusura del giro 3 (vault semplice di prova /tmp/pv): arch -c in ogni grafia che arch accetta; negli elenchi lunghi
+# un nome di file con la forma di un comando del toolkit (yt-clip-07) resta un dato, un lanciatore vero no
+CLIPS = " ".join(f"{TEST_STUDIO}/work/esempio/clips/yt-clip-{i:02d}" for i in range(30))
 SELFTEST_ROUND3 = [
     (True, f"arch --arch arm64 -c {YR} survey /tmp/m/a.mp4 -o {PV}/x"),
     (True, "arch -arm64 --c /usr/bin/env"),
@@ -5446,10 +5470,13 @@ SELFTEST_ROUND3 = [
     (True, "arch --arch=arm64 -d -c /usr/bin/env"),
     (False, "arch --arch arm64 yt-doctor"),
     (False, "arch --arch=arm64 -e A=1 python3 -c 'print(1)'"),
+    (False, f"sh -c 'for f; do ffprobe -v error \"$f\"; done' _ {CLIPS}"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {CLIPS} yt-learn propose-pr --dry-run"),
 ]
 SELFTEST_CODEX_ROUND3 = [
     (True, "Bash", "arch -arm64 --c /usr/bin/env", HOME),
     (False, "Bash", "arch --arch arm64 yt-doctor", HOME),
+    (False, "Bash", f"sh -c 'for f; do ffprobe -v error \"$f\"; done' _ {CLIPS}", HOME),
 ]
 
 def _case(want, cmd):
@@ -6047,7 +6074,8 @@ def selftest():
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
-    print("· chiusura (giro 3): arch -c in ogni grafia (vault semplice /tmp/pv); anche nel thread acceso di Codex")
+    print("· chiusura (giro 3): arch -c in ogni grafia, 30 nomi di file con la forma di un comando del toolkit "
+          "(vault semplice /tmp/pv); anche nel thread acceso di Codex")
     set_paths(PV, TEST_STUDIO, [PV_OK])
     for want, cmd in SELFTEST_ROUND3:
         total += 1
