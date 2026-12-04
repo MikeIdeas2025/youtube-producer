@@ -221,7 +221,8 @@ perl, ruby o node) verso originali, vault, cartelle sincronizzate o stato di rea
 che trova nello stato di rea; `sandbox-exec`; `arch -c` (svuota l'ambiente). Gli argomenti di `bash -c` (`$1`, `"$@"`,
 `$*`…, anche dietro `env`, `arch`, `nohup`, `coproc`, `find -exec`, `xargs` e negli alias di git con `!`) e le parole
 di `set --` si controllano come comandi, qualunque cosa ne faccia il codice (oltre 24 parole, le code che partono da
-`$0`, `$1` o da un comando che il guard conosce: un elenco di mille file resta un controllo lineare). Il codice di un
+`$0`, `$1` o da un comando che il guard conosce: un elenco di mille file resta un controllo lineare; con più di 16
+nomi di comando tra quelle parole il comando è bloccato come troppo complesso). Il codice di un
 interprete scritto nel comando (`python -c`, `python -` o uno here-doc letto da python, `node -e`, `perl -e`, `ruby -e`,
 `php -r`, `osascript -e`, `Rscript -e`, `deno eval`, `bun -e`) non nomina il vault fuori dalle cartelle
 `vault.deliverables`, una cartella `.obsidian`, `Library/Mobile Documents` o `Library/CloudStorage`. È un controllo sul

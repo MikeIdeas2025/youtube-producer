@@ -86,8 +86,9 @@
 #      parola, e ogni coda di parole come comando e come testo unito), qualunque cosa faccia il codice; così le parole
 #      di `set -- …` quando il comando usa $1, "$@", $*, `for x;`, shift o getopts. Un argomento che è l'uscita di un
 #      comando (`"$(…)"`) si controlla come testo; oltre 24 parole, le code partono da $0, da $1 e dalle parole che
-#      sono un comando con regole. Restano fuori le parole che il codice usa come dati o rimette in un altro ordine
-#      (un "$1" che diventa il file di cp o rm). Anche i comandi che git lancia valgono come `bash -c`: rebase --exec|-x,
+#      sono un comando con regole (più di 16 di queste: bloccato come troppo complesso). Restano fuori le parole che il
+#      codice usa come dati o rimette in un altro ordine (un "$1" che diventa il file di cp o rm). Anche i comandi che
+#      git lancia valgono come `bash -c`: rebase --exec|-x,
 #      bisect run, submodule foreach, filter-branch --*-filter, difftool -x, --upload-pack|--receive-pack|--exec, URL
 #      ext::, alias con ! e le chiavi che sono un comando (core.pager, pager.*, core.editor, sequence.editor,
 #      core.sshCommand, diff.external, filtri, credential.helper…) date con -c, clone -c, git config o
@@ -133,7 +134,7 @@
 set -u
 
 case "${1:-}" in
-  -h|--help) sed -n '2,132p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,133p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 
 if [ "${1:-}" = "--codex" ]; then
@@ -400,14 +401,22 @@ def expand(tok, cwd, env):
     return os.path.normpath(t)
 
 
+VARIANTS_CACHE = {}                # variants() nella decisione in corso: un percorso si risolve una volta
+
+
 def variants(path):
-    """Percorso normalizzato + percorso con i symlink risolti (per alias del vault o di work/)."""
+    """Percorso normalizzato + percorso con i symlink risolti (per alias del vault o di work/). Nella stessa decisione
+    lo stesso percorso si risolve una volta (le parole di sh -c tornano in più code dello stesso elenco)."""
+    if _DECIDING[0] and path in VARIANTS_CACHE:
+        return VARIANTS_CACHE[path]
     out = {nfc(path)}
     if not GLOB.search(path):
         try:
             out.add(nfc(os.path.realpath(path)))
         except OSError:
             pass
+    if _DECIDING[0]:
+        VARIANTS_CACHE[path] = out
     return out
 
 
@@ -1116,13 +1125,14 @@ _DECIDING = [0]
 
 
 def one_decision(fn):
-    """Una decisione dell'hook (decide, decide_codex): tetto di lavoro, cache dei corpi e degli esiti di rea_state_hit
-    ripartono da zero una volta sola, anche se decide_codex chiama decide."""
+    """Una decisione dell'hook (decide, decide_codex): tetto di lavoro, cache dei corpi, degli esiti di rea_state_hit
+    e dei percorsi risolti ripartono da zero una volta sola, anche se decide_codex chiama decide."""
     def wrapper(*args, **kwargs):
         if not _DECIDING[0]:
             SUBST_WORK[0] = 0
             SUBST_CACHE.clear()
             REA_HIT_CACHE.clear()
+            VARIANTS_CACHE.clear()
         _DECIDING[0] += 1
         try:
             return fn(*args, **kwargs)
@@ -1804,6 +1814,7 @@ def check_code(nested, exe, what, state, cmd_env, depth, raw_first=False):
 # dati (un "$1" che diventa il file di un comando) non si sostituiscono nel codice: restano fuori.
 POSITIONAL_ZERO = {"_", "x", "-", "--"} | SHELLS     # $0 segnaposto di sh -c '…' x …
 POSITIONAL_ALL = 24                                  # fino a tante parole si controllano tutte le code
+POSITIONAL_HEADS_MAX = 16                            # oltre, al massimo tante teste di comando (più $0 e $1)
 POSITIONAL_USE_RE = re.compile(r"\$(?:[1-9@*]|\{[#!]?(?:[1-9]\d*|[@*])[}:#%/^,\[@-])"
                                r"|(?:^|[\s;&|({!`])(?:shift|getopts)(?=[\s;&|)]|$)"
                                r"|(?:^|[\s;&|({!`])for\s+[A-Za-z_]\w*\s*(?:;|\n|do(?=[\s;]|$))")
@@ -1838,12 +1849,16 @@ def _positional_code(text, state, cmd_env, depth, argv=None):
         subst_spend(len(argv) + 4 if len(argv) > 1 else len(text) // SCAN_COST + 4)
         sub = dict(state)
         sub.update(env=dict(cmd_env), text=text, piped_out=False, pipe_rest=[])
+        cmd = list(argv)
+        WRAPPED_INNER.append(cmd)                 # check_positional prova già ogni coda: (b) di check_wrapped no
         try:
-            check_command(list(argv), [], sub, depth + 1)
+            check_command(cmd, [], sub, depth + 1)
         except Block:
             raise
         except Exception:
             raw_fallback(text)
+        finally:
+            WRAPPED_INNER.pop()
         return
     wide = expand_vars(text, cmd_env)
     if wide != text:
@@ -1873,10 +1888,16 @@ def positional_head(w):
 
 def positional_starts(words):
     """Dove comincia una coda di parole da controllare come comando: ovunque fino a POSITIONAL_ALL parole; oltre, da
-    $0, da $1 e da ogni parola che può essere la testa di un comando con regole (positional_head)."""
+    $0, da $1 e da ogni parola che può essere la testa di un comando con regole (positional_head). Con più di
+    POSITIONAL_HEADS_MAX teste in un elenco lungo ogni coda costerebbe di nuovo tutto l'elenco (sh -c '…' x rm rm …
+    rm): troppo lavoro per l'hook, che in Codex scaduto lascerebbe passare il comando. Si blocca, come il budget."""
     if len(words) <= POSITIONAL_ALL:
         return range(len(words))
-    return [k for k, w in enumerate(words) if k < 2 or positional_head(w)]
+    starts = [k for k, w in enumerate(words) if k < 2 or positional_head(w)]
+    if len(starts) > POSITIONAL_HEADS_MAX + 2:
+        raise BudgetBlock(f"comando troppo complesso da controllare ({len(words)} argomenti di sh -c o set --, più di "
+                          f"{POSITIONAL_HEADS_MAX} con il nome di un comando): dividilo in più comandi")
+    return starts
 
 
 def plain_tails(words):
@@ -1905,12 +1926,15 @@ def check_positional(words, what, state, cmd_env, depth):
             subst_spend(len(tail) + 4)
             sub = dict(state)
             sub["env"] = dict(cmd_env)
+            WRAPPED_INNER.append(tail)            # le code che (b) di check_wrapped proverebbe sono già qui
             try:
                 check_command(tail, [], sub, depth + 1)
             except Block:
                 raise
             except Exception:
                 raw_fallback(" ".join(tail))
+            finally:
+                WRAPPED_INNER.pop()
             if len(tail) > 1:
                 _positional_code(" ".join(tail), state, cmd_env, depth, tail if plain[k] else None)
     finally:
@@ -2726,22 +2750,23 @@ def glob_relation(p):
     return out
 
 
-REA_HIT_CACHE = {}                  # esiti di rea_state_hit nella decisione in corso (token senza $ né glob)
+REA_HIT_CACHE = {}                  # esiti di rea_state_hit e rea_tree_hit nella decisione in corso
+
+
+def _rea_memo(kind, fn, tok, cwd, env):
+    """fn(tok, cwd, env) una volta sola per decisione: le parole di sh -c tornano come comando, come coda e come testo
+    unito. Senza $ e senza glob l'esito dipende solo dal token e, se è relativo, dalla cartella."""
+    if not _DECIDING[0] or "$" in tok or GLOB.search(tok):
+        return fn(tok, cwd, env)
+    key = (kind, tok, None if tok.startswith("/") or tok == "~" or tok.startswith("~/") else cwd)
+    if key not in REA_HIT_CACHE:
+        REA_HIT_CACHE[key] = fn(tok, cwd, env)
+    return REA_HIT_CACHE[key]
 
 
 def rea_state_hit(tok, cwd, env):
-    """tok (argomento, valore di un'assegnazione, redirezione) nomina un percorso dentro lo stato di rea? Nella stessa
-    decisione lo stesso token si controlla una volta sola (le parole di sh -c tornano come comando, come coda e come
-    testo unito): senza $ e senza glob l'esito dipende solo dal token e, se è relativo, dalla cartella."""
-    key = None
-    if _DECIDING[0] and "$" not in tok and not GLOB.search(tok):
-        key = (tok, None if tok.startswith("/") or tok == "~" or tok.startswith("~/") else cwd)
-        if key in REA_HIT_CACHE:
-            return REA_HIT_CACHE[key]
-    hit = _rea_state_hit(tok, cwd, env)
-    if key is not None:
-        REA_HIT_CACHE[key] = hit
-    return hit
+    """tok (argomento, valore di un'assegnazione, redirezione) nomina un percorso dentro lo stato di rea?"""
+    return _rea_memo("state", _rea_state_hit, tok, cwd, env)
 
 
 def _rea_state_hit(tok, cwd, env):
@@ -2786,6 +2811,10 @@ def _rea_state_hit(tok, cwd, env):
 
 def rea_tree_hit(tok, cwd, env):
     """tok è una cartella che contiene lo stato di rea (la data dir, ~/.claude, la home…)?"""
+    return _rea_memo("tree", _rea_tree_hit, tok, cwd, env)
+
+
+def _rea_tree_hit(tok, cwd, env):
     for v in brace_variants(tok):
         p = expand(v, cwd, env)
         if GLOB.search(p) and glob_relation(p) & {"ancestor", "inside"}:   # cp -R ~/.claude/* …
@@ -5198,6 +5227,8 @@ SELFTEST_ARGS = [
     (True, f"sh -c 'eval \"${{@:19}}\"' _ {LONG_A} rm {PV}/nota.md {LONG_B}"),
     (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} /bin/rm {PV}/nota.md"),
     (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} python3.12 -c 'open(\"{PV}/n.md\",\"w\")'"),
+    (True, f"sh -c 'echo \"$@\"' x {LONG_ARGS} {' '.join(['rm'] * 17)}"),                     # troppe teste
+    (False, f"sh -c 'echo \"$@\"' x {LONG_ARGS} {' '.join(['rm'] * 16)}"),
     (False, f"sh -c 'for f; do ffprobe -v error \"$f\"; done' _ {LONG_ARGS}"),
     (False, f"sh -c 'ls \"$@\"' x {LONG_ARGS}"),
     (False, "bash -c 'echo $1' x \"l'episodio\""),
