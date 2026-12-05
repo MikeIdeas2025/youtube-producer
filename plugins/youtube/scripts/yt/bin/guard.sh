@@ -4806,7 +4806,6 @@ SELFTEST_R2 = [
     (True, "cp <WHL> /tmp/w.zip && unzip -o -d /tmp/rv /tmp/w.zip"),
     (True, "pip3 install --target /tmp/rv2 --no-deps <WHLDIR>/../*/*.whl"),
     (True, "find <WHLDIR>/.. -name '*.whl' -exec cp {} /tmp/w.zip \\;"),
-    (False, "find <WHLDIR>/../.. -name '*.md' -exec grep -l rea {} \\;"),
     (False, "echo \"HOME=$HOME\""),
     (False, "grep \"^HOME=\" ~/.profile"),
     (False, "grep -rn \"HOME=\" ~/youtube-studio/work/canale-prova/ep01/notes.md"),
@@ -4845,6 +4844,13 @@ SELFTEST_R2 = [
             "YT_LIB=\"$(yt-config --get plugin_root)/scripts/yt/lib\"\nDEC=$(\"$YTPY\" -I -c 'import sys; "
             "sys.path.insert(0, sys.argv[1]); import ytcore; print(ytcore.aac_decoder_policy(sys.argv[2])[\"decoder\"])' "
             f"\"$YT_LIB\" {W})"),
+]
+
+# La regola sul wheel da sola: un find che parte sopra il wheel e cerca altro (*.md) non va preso per il wheel.
+# Si prova senza la «zona» della data dir: con il plugin installato, che sta in ~/.claude/plugins (nella zona della
+# data dir), find -exec lì è bloccato apposta (regola 9), e la riga dipenderebbe da dove sta il plugin.
+SELFTEST_R2_WHEEL = [
+    (False, "find <WHLDIR>/../.. -name '*.md' -exec grep -l rea {} \\;"),
 ]
 SELFTEST_CODEX_R2 = [
     (True, "Bash", "export {HOME,ZZ}=/tmp/h; <DATA>/shims/yt-reverse status", HOME),
@@ -5746,7 +5752,10 @@ def selftest():
     print("· round 2 (I1–I4): graffe, $'…', variabili costruite, find/$(…)/here-doc sullo stato di rea, link e copie "
           "della venv-rea, wheel incluso; comandi che passano")
     set_paths(TEST_VAULT, TEST_STUDIO, TEST_ALLOWED)
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp0:
+        # una cartella profonda: con la TMPDIR di sistema (/tmp) un glob di 6 livelli arriverebbe davvero alla
+        # venv-rea finta (python3 x.py /*/*/*/*/*/*.zz)
+        tmp = os.path.join(tmp0, "p1", "p2", "p3")
         fake = os.path.join(tmp, "data", "venv-rea")
         os.makedirs(os.path.join(fake, "bin"))
         open(os.path.join(fake, "bin", "python"), "w").close()
@@ -5765,6 +5774,12 @@ def selftest():
             cmd = cmd.replace("<T>", tmp).replace("<WHLDIR>", os.path.dirname(whl)).replace("<WHL>", whl)
             total += 1
             fails += not _case(want, cmd)
+        set_rea_roots([])                                   # solo la regola sul wheel (SELFTEST_R2_WHEEL)
+        for want, cmd in SELFTEST_R2_WHEEL:
+            cmd = cmd.replace("<WHLDIR>", os.path.dirname(whl))
+            total += 1
+            fails += not _case(want, cmd)
+        set_rea_roots([os.path.expanduser(RD), os.path.join(tmp, "data")])
     print("· round 2 nel thread acceso di Codex")
     with tempfile.TemporaryDirectory() as tmp:
         saved = {k: os.environ.get(k) for k in ("GUARD_DATA", "GUARD_CODEX_DIR")}
