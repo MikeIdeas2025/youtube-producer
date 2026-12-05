@@ -13,15 +13,17 @@ Knowledge e template del profilo canale: `docs/yt/` del plugin (vedi il suo READ
 - **Setup**: `/youtube:setup` lancia `install.sh` (anche `yt-install`): senza `--yes` stampa il piano con le dimensioni e
   non cambia nulla; con `--yes` installa solo ciò che manca (idempotente, niente sudo, niente `curl | sh`). Opzioni:
   `--with-senko` (diarizzazione, ~560 MB), `--with-rembg` (matting di yt-portrait, ~1,3 GB), `--with-mediapipe`
-  (espressioni di yt-portrait, ~200 MB), `--skip-system` (non installa formule Homebrew né modelli, li verifica
-  soltanto), `--data DIR`, `--force`. Requisiti: Mac Apple Silicon, Homebrew (se manca, lo script dà le istruzioni
+  (espressioni di yt-portrait, ~200 MB), `--with-reverse` (rea-video per `yt-reverse`, ~0,5 GB), `--skip-system` (non
+  installa formule Homebrew né modelli, li verifica soltanto), `--data DIR`, `--force`. Requisiti: Mac Apple Silicon, Homebrew (se manca, lo script dà le istruzioni
   ufficiali e si ferma), Google Chrome; per compilare `thumbvision` servono gli Xcode Command Line Tools
   (`xcode-select --install`), altrimenti si usa il binario incluso (macOS 26).
 - **Data dir del plugin** (`${CLAUDE_PLUGIN_DATA}` = `~/.claude/plugins/data/youtube-youtube-producer/`, resta tra gli
   aggiornamenti): `venv/` (uv sync --frozen da `pyproject.toml` + `uv.lock`), `node/` (Playwright, npm ci dal
   `package-lock`), `remotion/` (copia del progetto Remotion + node_modules; i sorgenti restano nel plugin e vengono
   sincronizzati a ogni render), `bin/thumbvision` (compilato con swiftc), `.setup-ok` (commit, data, impronta dei lock),
-  `pycache/` (bytecode Python via `PYTHONPYCACHEPREFIX`, impostato da `_run`: la cartella del plugin resta intatta).
+  `pycache/` (bytecode Python via `PYTHONPYCACHEPREFIX`, impostato da `_run`: la cartella del plugin resta intatta);
+  con l'extra rea-video anche `venv-rea/` (venv a parte, lock con hash), `models/rea/` (modelli precaricati e
+  verificati) e `rea-home/` (stato di rea).
   Ordine di risoluzione: `YT_DATA` → `CLAUDE_PLUGIN_DATA` (solo `youtube-…`, non `youtube-inline`) → percorso della
   cache dei plugin → `scripts/yt/.venv` (checkout di sviluppo, layout storico) →
   `~/.claude/plugins/data/youtube-youtube-producer` (`bin/_paths.sh`, `lib/config.py`: stessa logica nei due file).
@@ -97,6 +99,7 @@ Knowledge e template del profilo canale: `docs/yt/` del plugin (vedi il suo READ
 - **Codifica** AAC (altra cosa): consegna `deliver/*-master.mp4` e `yt-loudnorm … .m4a` con l'encoder `aac_at`
   CBR 320k; Shorts (192k) e proxy (128k) con l'encoder `aac` nativo.
 - `--help` di ogni comando è in italiano ed è la documentazione completa.
+- `_run` esporta `ORT_DISABLE_TELEMETRY=1` per ogni comando: spegne la telemetria di onnxruntime (venv rembg e rea-video).
 
 ## Comandi
 
@@ -104,7 +107,7 @@ Knowledge e template del profilo canale: `docs/yt/` del plugin (vedi il suo READ
 |---|---|---|
 | `yt-doctor` | `yt-doctor [--channel SLUG] [--json]` | Controlla binari, modelli, plugin, font, brand, segreti, guard.sh (must: autotest + sonda via stdin), setup della data dir, configurazione e profili, spazio disco. Exit 1 se manca un "must" |
 | `yt-config` | `yt-config [--channel SLUG] [--get CHIAVE] [--init --operator NOME [--vault P] [--studio D] [--channels-dir D] [--brands-dir D] [--repo D]]` | Percorsi effettivi del plugin, configurazione dell'operatore, profili e consegne (JSON); `--init` crea `~/.config/youtube-producer/config.yaml` |
-| `yt-install` | `yt-install [--yes] [--with-senko] [--with-rembg] [--with-mediapipe] [--skip-system]` | Setup idempotente (= `install.sh`): piano con dimensioni, poi installazione |
+| `yt-install` | `yt-install [--yes] [--with-senko] [--with-rembg] [--with-mediapipe] [--with-reverse] [--skip-system]` | Setup idempotente (= `install.sh`): piano con dimensioni, poi installazione |
 | `yt-new` | `yt-new --channel SLUG --slug S --src FILE… [--date D] [--kind podcast] [--glossary "A,B"] [--workdir P]` | Crea la cartella di lavoro, `project.json` e i symlink in `src/` (originali mai copiati né toccati); `--kind` di default dal `video_kind` del profilo, altrimenti `other` |
 | `yt-ingest` | `yt-ingest WORKDIR [--no-proxy] [--frames-every 20] [--no-integrity]` | Integrità (`corrupt_spans`), loudness, bilanciamento L/R, `audio16k.wav`/`audio48k.wav`, proxy 720p, frame campione |
 | `yt-frames` | `yt-frames WORKDIR (--times 75.2,1:02:03 \| --every N) [--size full\|1080\|540] [--format png] [--out DIR]` | Estrae frame con seek accurato al frame |
@@ -128,6 +131,7 @@ Knowledge e template del profilo canale: `docs/yt/` del plugin (vedi il suo READ
 | `yt-collect` | `yt-collect --channel SLUG [--what inventory,analytics,retention,reporting] [--tier 0\|1\|2]` | Inventario e analytics in `<studio_dir>/data/yt.db` (yt-dlp senza credenziali, Data API, OAuth) |
 | `yt-outliers` | `yt-outliers --channel SLUG \| --peers FILE [--window 25] [--md F]` | Video sopra/sotto la norma (views / mediana dei precedenti, stesso formato) |
 | `yt-research` | `yt-research captions\|meta URL… [--out DIR] [--thumb]` | Sottotitoli e metadati di video pubblici, con guardrail (niente cookie, pause, max 20 URL) |
+| `yt-reverse` | `yt-reverse status` · `survey FILE -o DIR [--clip A-B]` · `decompose FILE -o DIR [--clip A-B] [--lang en\|zh] [--ocr-lang en\|zh] [--no-stems] …` · `summary DIR/breakdown.json` · `review DIR` · `apply-review DIR` · `moments DIR` · `tiles DIR --start S --end E -o F.jpg` · `frames\|videomd DIR` · `stems FILE -o DIR` · `probe FILE` | Smontaggio inquadratura per inquadratura con rea-video (extra `--with-reverse`, metodo in `docs/yt/knowledge/14-reverse-engineering.md`): stacchi, tipo di immagine, testo e grafica sovrapposti, voce/musica/effetti separati, ritmo. Gira nel venv `venv-rea` tramite `lib/rea_runner.py` (`-I -S`: nessun `.pth`) con ambiente ripulito, rete negata e solo l'ffmpeg del toolkit; solo file locali, output dentro `studio_dir` (mai nel vault o in cartelle sincronizzate, mai con link dentro), una cartella per video e tratto (`_yt-reverse.json`), sempre `--no-vlm` (e `--no-asr --no-speakers` in `decompose`), oltre 300 s `survey` e `decompose` vogliono `--clip` e `stems` rifiuta; `report.html` con CSP rigida da quando rea lo scrive e ripulito dalle immagini remote; `status` dice `ready`. **Eccezione al JSON unico**: stampa l'output di rea così com'è (JSON senza `ok` o testo); JSON del toolkit solo per `status` e per i rifiuti. Exit 0 fatto, 2 rifiutato, 3 non installato o modelli mancanti, 1 errore |
 | `yt-db` | `yt-db status \| init \| purge \| query "SELECT …" \| add TABELLA '{json}'` | Manutenzione del DB (registri A/B, hook, clip, previsioni) |
 | `yt-auth` | `yt-auth --channel SLUG [--check]` | OAuth in sola lettura per il canale (token in `<studio_dir>/secrets/`) |
 | `yt-reporting-setup` | `yt-reporting-setup --channel SLUG [--list] [--dry-run]` | Crea i job della Reporting API (CTR e impressioni; backfill di soli 30 giorni) alla versione più alta offerta (oggi `channel_basic_a3`; `a2` tenuto se ancora offerto); non cancella mai job |
@@ -174,12 +178,12 @@ yt-thumb-qa $W/thumbs/renders/*.png --out $W/thumbs/qa --grid <competitor>
 
 | Cosa | Dove |
 |---|---|
-| Dipendenze del toolkit | data dir del plugin `~/.claude/plugins/data/youtube-youtube-producer/` (`venv/`, `node/`, `remotion/`, `bin/thumbvision`, `.setup-ok`) |
+| Dipendenze del toolkit | data dir del plugin `~/.claude/plugins/data/youtube-youtube-producer/` (`venv/`, `node/`, `remotion/`, `bin/thumbvision`, `.setup-ok`; con rea-video `venv-rea/`, `models/rea/`, `rea-home/`) |
 | Configurazione dell'operatore | `~/.config/youtube-producer/config.yaml` (+ profili canale in `~/.config/youtube-producer/channels/`, brand in `~/.config/youtube-producer/brands/`) |
 | Cartelle di lavoro | `~/youtube-studio/work/<canale>/<YYYY-MM-DD>-<slug>/` (`studio_dir` configurabile; `src/ analysis/ edit/ deliver/ thumbs/ shorts/ qa/ logs/`, design §8.1) |
 | Note e consegne | `deliver/notes/` della cartella di lavoro (o `<studio_dir>/work/<slug>/deliver/notes/`); nel vault solo con `vault_path` + `vault.deliverables` nel profilo |
 | Test e fixture | `~/youtube-studio/work/_fixtures/`, `~/youtube-studio/work/_test/` |
-| Cache | `~/youtube-studio/cache/` (transcript per hash dell'audio, research, bbox overlay, public dir temporanee di Remotion) |
+| Cache | `~/youtube-studio/cache/` (transcript per hash dell'audio, research, pacchetti `yt-reverse` dei teardown in `research/reverse/`, bbox overlay, public dir temporanee di Remotion) |
 | Database | `~/youtube-studio/data/yt.db` (SQLite, `yt-db status`); report Reporting API in `~/youtube-studio/data/reports/` |
 | Apprendimento | `~/youtube-studio/data/learned/` (playbook, glossario e confusioni appresi per canale), `thumb-golden/`, `proposals/` |
 | Segreti | `~/youtube-studio/secrets/` (700): `client_secret.json`, `api_key`, `token-<canale>.json`; mai letti nei log |
@@ -201,7 +205,29 @@ verso una shell; `npx --yes|-y|skills`; chiamate a ElevenLabs, Gemini, Groq, Ope
 scritture nel vault Obsidian fuori dalle cartelle `vault.deliverables` dei profili canale (e sempre in `.obsidian/`;
 solo se un vault è configurato: `vault_path` o `YT_VAULT`; i percorsi di lavoro seguono `studio_dir`);
 `yt-learn propose-pr` (anche dentro `python -c`), `git push`, `gh pr merge|create|ready` e `gh api` che scrive su PR o
-branch (la PR di apprendimento la apre solo la sessione principale con l'OK dell'operatore, il merge è sempre umano).
+branch (la PR di apprendimento la apre solo la sessione principale con l'OK dell'operatore, il merge è sempre umano);
+rea-video fuori da `yt-reverse` (`rea-video`, `python -m rea_video`, il venv `venv-rea` anche da cd, variabili, glob,
+link o `find -exec {}`, pip su di esso), Capsule Cinema, `remake_reference.py` e gli installer di ChatCut; `yt-reverse`
+con `--vlm`, `--env-file` o un sottocomando non consentito; ogni comando che nomina `venv-rea`, `rea-home` o `models/rea`
+(salvo un solo `ls`, `du`, `stat` o `file`); le variabili che spostano home, studio, data dir, configurazione, vault,
+segreti o ffmpeg o che eseguono codice all'avvio della shell (`HOME`, `USERPROFILE`, `YT_*` della configurazione,
+`PYTHONPYCACHEPREFIX`, `BASH_ENV`, `ENV`, `ZDOTDIR`: `HOME=…`, `export`, `env -u`, `unset`, `read`, `printf -v`,
+`${YT_STUDIO:=…}`, graffe, `$'…'`, `trap`, codice costruito con `$(…)`, un argomento `NOME=…`, `-u NOME` o `unset NOME`
+di un programma che il guard non conosce, come `arch`, `xcrun`, `script` o `coproc`…; anche `FFREPORT` e
+`XDG_*_HOME`); i comandi dentro `$(…)`, `` `…` ``, `<(…)`, `>(…)` e gli here-doc senza apici (oltre 8 livelli di
+annidamento o oltre il budget di lavoro dell'analisi il comando è bloccato); `ln` (e
+`link`, `gln`, `cp -l`/`-s`, `install -l`, `pax -rwl`, `rsync --link-dest`, `cpio -pl`, link creati da codice python,
+perl, ruby o node) verso originali, vault, cartelle sincronizzate o stato di rea; `find` che esegue o passa avanti quello
+che trova nello stato di rea; `sandbox-exec`. È un controllo sul testo: restano fuori il codice scritto in un file e
+poi lanciato (anche config e hook di git), il codice di python, node, perl e simili (anche con `-c`), il codice che
+esegue i propri argomenti (`bash -c '$1' x '…'`, `eval "$1"`), le opzioni di un programma sconosciuto che ne svuotano
+l'ambiente (`arch -c`) e i nomi costruiti mentre un programma gira. Con queste forme passano anche copie, `rm` e
+scritture nel vault, e una variabile protetta cambiata solo per `yt-reverse`. Per vault, cartelle sincronizzate e rete la difesa vera è
+`yt-reverse`, che fa scrivere a rea solo file nuovi (un hard link messo nella cartella non viene riscritto) e su macOS
+si chiude in una sandbox del sistema con tutti i processi che lancia. Dentro un'altra sandbox (Codex, Claude Code con
+la sandbox accesa), dove non può aggiungere la sua, parte solo se il sistema conferma che quella sandbox non lascia
+scrivere nei vault, nelle cartelle `vault.deliverables` e in `Library/Mobile Documents` e `Library/CloudStorage`
+(altrimenti exit 2); lì resta lo spazio di pochi microsecondi tra il controllo di `ffmpeg -n` e la sua apertura.
 Verifica: `bin/guard.sh --selftest` (regole, filtro `agent_type`, prova end-to-end via stdin con un profilo di prova;
 lo esegue anche `yt-doctor`).
 
@@ -225,6 +251,10 @@ lo esegue anche `yt-doctor`).
 - **Binari Homebrew** (ffmpeg-full, whisper.cpp, yt-dlp, auto-editor), **Senko** (`~/.venvs/senko`, SHA 1bcb090) e
   **modelli** (`~/.whisper-models/`): li installa `install.sh` solo se mancano (URL a revisione fissata e SHA256 in testa
   allo script); per aggiornarli cambiare lì le costanti, poi `yt-doctor` (confronta le versioni attese).
+- **rea-video** (`vendor/rea-video/`, wheel Apache-2.0 non modificata, commit `8fbe414`): commit, impronta della wheel e
+  modelli in `setup/rea-pins.json` (unica fonte per `install.sh`, `yt-reverse status` e `yt-doctor`); lock con hash in
+  `setup/rea-requirements-macos-arm64.txt` (e `-windows-x64.txt`, per il porting). Procedura per cambiare versione:
+  `CONTRIBUTING.md` della repo, «Aggiornare rea-video».
 - Pacchetti nuovi solo con versione esatta e mai con `npx --yes` (lo blocca guard.sh).
 
 ## Licenze
@@ -233,4 +263,8 @@ Remotion è gratuito per singoli e organizzazioni fino a 3 persone; oltre serve 
 consente per i brand propri (`demo`, i brand con `"own": true` nei token, i canali con profilo `kind: own` o
 `kind: personal`); per i clienti HyperFrames (Apache-2.0) o soli file finiti. video-use MIT, font SIL OFL 1.1, modelli
 whisper/Silero MIT, Parakeet CC-BY-4.0, superfici delle thumbnail (`data/surfaces.json`) Engaged Views CC BY 4.0.
-Dettagli e obblighi: `docs/yt/vendor/NOTICE.md`, `REMOTION_LICENSE_NOTE.md`, `video_use_NOTICE.md` e design §11.
+rea-video Apache-2.0 (con `LICENSE` e `NOTICE` accanto alla wheel); modelli dell'extra: UVR MDX-Net senza licenza
+dichiarata, BandIt v2 CC BY-SA 4.0, YuNet MIT, RapidOCR Apache-2.0.
+Dettagli e obblighi: `THIRD_PARTY_NOTICES.md` (radice della repo, solo nella repo: la copia installata del plugin ha
+`docs/yt/vendor/NOTICE.md` e `vendor/rea-video/LICENSE` e `NOTICE`), `docs/yt/vendor/NOTICE.md`,
+`REMOTION_LICENSE_NOTE.md`, `video_use_NOTICE.md` e design §11.

@@ -615,8 +615,9 @@ Purpose: build evidence on Italian podcast and creator openings (no written anal
 
 1. Captions first, low volume: `yt-research captions <URL…> --out <dir>` (guardrails: no cookies, sleeps; policy in `11-compliance-safety.md`).
 2. Frames of 0:00–0:30 (or 0:00–1:00) with the `/watch` plugin, local engine.
-3. Code each opening in a table: family (§5), seconds to click confirmation, seconds to first proof, words in the first 5 s, speaker wpm, cuts in the first 30 s (ffmpeg `scdet` on a proxy), sting length, greeting yes/no.
-4. Store as a research note; compare with the channel's own hook log (§13). Patterns need ≥5 examples before they become advice.
+3. Optional, when `yt-reverse status` says `"ready": true`: a shot-level teardown of the opening from a local file (the channel's own, or one the operator supplied; never a file the agent fetched), `--clip 0-END` with END = min(30, about half the duration) and never past 60 s, method and limits in `14-reverse-engineering.md` §0 and §3–§4. It gives cuts, first frame, on-screen text timing and the first proof shown.
+4. Code each opening in a table: family (§5), seconds to click confirmation, seconds to first proof, words in the first 5 s, speaker wpm, cuts in the first 30 s (ffmpeg `scdet` on a proxy, or `video/rhythm.md` of a `yt-reverse` package), sting length, greeting yes/no.
+5. Store as a research note; compare with the channel's own hook log (§13). Patterns need ≥5 examples before they become advice.
 
 ---
 

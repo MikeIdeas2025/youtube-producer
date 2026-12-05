@@ -4,7 +4,7 @@
 
 Prima delle scelte importanti si ferma e aspetta te: sono i **gate** G1 (prima di tagliare) e G2 (prima dei render finali). **Non pubblica mai nulla**: caricare il video, impostare le thumbnail e lanciare un test A/B restano compiti tuoi, in YouTube Studio (G3).
 
-La repo è privata. È un marketplace di Claude Code e di Codex (`youtube-producer`) con un solo plugin: `youtube`. Nel plugin non c'è nessun canale precaricato: alla prima configurazione crei il profilo del tuo.
+La repo è pubblica: chiunque può leggerla e installare il plugin, senza inviti né credenziali. È un marketplace di Claude Code e di Codex (`youtube-producer`) con un solo plugin: `youtube`. Nel plugin non c'è nessun canale precaricato: alla prima configurazione crei il profilo del tuo.
 
 ## Usarlo con Codex
 
@@ -30,6 +30,7 @@ Gate G1 e G2, pubblicazione sempre a mano, file in locale, profili, brand e cart
 - [Come rispondere a un gate](#come-rispondere-a-un-gate)
 - [Configurazione](#configurazione)
 - [Come impara](#come-impara)
+- [Smontare un video di riferimento (rea-video)](#smontare-un-video-di-riferimento-rea-video)
 - [Dati e privacy](#dati-e-privacy)
 - [Accesso ai numeri di YouTube (facoltativo)](#accesso-ai-numeri-di-youtube-facoltativo)
 - [Aggiornare](#aggiornare)
@@ -77,25 +78,15 @@ Usa sempre il punto d'ingresso, `/youtube:producer`, seguito da quello che ti se
 - **Google Chrome** installato: serve a renderizzare le thumbnail.
 - **Claude Code ≥ 2.1.295**: controlla con `claude --version`; se è più vecchio, `claude update`.
 - **Homebrew** (https://brew.sh) e **Xcode Command Line Tools** (`xcode-select --install`).
-- **GitHub CLI** (`gh`) autenticata con l'account GitHub invitato sulla repo privata `MikeIdeas2025/youtube-producer` (passo 1 dell'installazione).
-- **Spazio disco**: almeno **10 GB liberi per installare** (circa 5 GB per modelli e dipendenze, circa 7 GB con tutti gli extra) e almeno **60 GB liberi per lavorare** sul disco che contiene `~/youtube-studio`: un episodio 4K produce file intermedi da 15–25 GB per passata, e sotto questa soglia le skill di produzione non partono. Se sul Mac non hai tanto spazio, la cartella di lavoro può stare su un SSD esterno ([Prova veloce](#prova-veloce-20-minuti), punto 1).
+- **GitHub CLI** (`gh`), facoltativa: per installare non serve, perché la repo è pubblica. Ti serve solo per aprire una segnalazione dal Terminale ([Feedback](#feedback)) e per le proposte di miglioramento ([Come impara](#come-impara)).
+- **Spazio disco**: almeno **10 GB liberi per installare** (circa 5 GB per modelli e dipendenze, circa 7,5 GB con tutti gli extra) e almeno **60 GB liberi per lavorare** sul disco che contiene `~/youtube-studio`: un episodio 4K produce file intermedi da 15–25 GB per passata, e sotto questa soglia le skill di produzione non partono. Se sul Mac non hai tanto spazio, la cartella di lavoro può stare su un SSD esterno ([Prova veloce](#prova-veloce-20-minuti), punto 1).
 - `jq` (incluso in macOS 15 e successivi; su macOS 14 `brew install jq`).
 
 ## Installazione
 
-Sette passi, in quest'ordine. Il setup vero e proprio lo fa `/youtube:setup` dentro Claude Code.
+Cinque passi, in quest'ordine. Il setup vero e proprio lo fa `/youtube:setup` dentro Claude Code. La repo è pubblica: non servono inviti né un account GitHub.
 
-**1. Accetta l'invito.** Ti arriva un'email da GitHub («invited you to collaborate on MikeIdeas2025/youtube-producer»). Accettalo dall'email oppure da https://github.com/MikeIdeas2025/youtube-producer/invitations, collegato all'account GitHub a cui è stato mandato. L'invito scade dopo 7 giorni: se è scaduto, chiedi di rimandarlo. Senza questo passo l'installazione fallisce con «repository not found».
-
-**2. Collega GitHub al terminale.**
-
-```bash
-brew install gh          # se non ce l'hai
-gh auth login            # GitHub.com → HTTPS → accedi dal browser con l'account invitato
-gh auth setup-git        # così git, e quindi Claude Code, clonano la repo privata con le tue credenziali
-```
-
-**3. Aggiungi il marketplace e installa il plugin.** Nel terminale:
+**1. Aggiungi il marketplace e installa il plugin.** Nel terminale:
 
 ```bash
 claude plugin marketplace add MikeIdeas2025/youtube-producer
@@ -104,9 +95,9 @@ claude plugin install youtube@youtube-producer
 
 In alternativa, un solo comando che aggiunge il marketplace e installa il plugin: `claude plugin install youtube --marketplace MikeIdeas2025/youtube-producer`. Dentro Claude Code funzionano anche `/plugin marketplace add MikeIdeas2025/youtube-producer` e poi `/plugin install youtube@youtube-producer`.
 
-**4. Riavvia Claude Code.** Chiudilo e riaprilo: i comandi `/youtube:*` e gli hook del plugin si caricano all'avvio. Alla prima sessione dovresti vedere un avviso del plugin che ti chiede di lanciare il setup; se non lo vedi, vai avanti lo stesso.
+**2. Riavvia Claude Code.** Chiudilo e riaprilo: i comandi `/youtube:*` e gli hook del plugin si caricano all'avvio. Alla prima sessione dovresti vedere un avviso del plugin che ti chiede di lanciare il setup; se non lo vedi, vai avanti lo stesso.
 
-**5. Lancia il setup.** In Claude Code:
+**3. Lancia il setup.** In Claude Code:
 
 ```
 /youtube:setup
@@ -114,7 +105,7 @@ In alternativa, un solo comando che aggiunge il marketplace e installa il plugin
 
 Controlla i requisiti, ti mostra il piano di installazione (senza toccare nulla) e installa ciò che manca: lanciare `/youtube:setup` vale come OK per l'installazione di base. Installa le formule Homebrew (`ffmpeg-full`, `whisper-cpp`, `yt-dlp`, `auto-editor`), i modelli di trascrizione, l'ambiente Python, i pacchetti Node per Playwright e Remotion e `thumbvision`. Ci vogliono diversi minuti, e Claude Code ti chiederà alcuni permessi ([Dove lanciare Claude Code e i permessi](#dove-lanciare-claude-code-e-i-permessi)). Rilanciarlo è sicuro: installa solo ciò che manca.
 
-**6. Scegli gli extra.** `/youtube:setup` li propone a parte e chiede un OK per ognuno:
+**4. Scegli gli extra.** `/youtube:setup` li propone a parte e chiede un OK per ognuno:
 
 | Extra | A cosa serve | Spazio | Senza |
 |---|---|---|---|
@@ -123,10 +114,11 @@ Controlla i requisiti, ti mostra il piano di installazione (senza toccare nulla)
 | MediaPipe | espressioni dei volti per scegliere i frame delle thumbnail, e controllo che il bianco e nero non alteri i volti | ~200 MB + un modello da 4 MB | solo la geometria di Apple Vision; il controllo dei punti del volto resta un avviso |
 | Plugin HyperFrames | grafiche animate (lower third, card), sottotitoli dietro il soggetto, rimontaggio dei talking head. È il motore grafico di default | dipende dalla versione | niente grafiche animate finché non confermi la licenza Remotion per il tuo canale ([Licenze](#licenze-e-crediti)); montaggio, sottotitoli e thumbnail funzionano lo stesso |
 | Plugin `/watch` | fotogrammi e sottotitoli per analizzare i primi secondi dei video di altri canali | piccolo | analisi solo dai sottotitoli |
+| rea-video (`yt-reverse`) | smonta una clip inquadratura per inquadratura: stacchi, testo a schermo, voce, musica ed effetti, ritmo. Serve ai teardown di `/youtube:research`, a `/youtube:hook` e a `/youtube:shorts` ([sotto](#smontare-un-video-di-riferimento-rea-video)) | ~0,5 GB | analisi da sottotitoli, fotogrammi e conteggio degli stacchi |
 
-Se hai un podcast, conviene installarli tutti. I plugin di terzi si installano con un comando che `/youtube:setup` ti mostra; dopo averne installato uno, riavvia Claude Code.
+Se hai un podcast, conviene installarli tutti (rea-video solo se fai teardown o Shorts). I plugin di terzi si installano con un comando che `/youtube:setup` ti mostra; dopo averne installato uno, riavvia Claude Code.
 
-**7. Rispondi alle domande di configurazione.** `/youtube:setup` ti chiede il tuo nome (lo usa per rivolgersi a te), se tieni le note in un vault Obsidian (facoltativo) e se proporrai miglioramenti al plugin. Scrive `~/.config/youtube-producer/config.yaml` ([Configurazione](#configurazione)), fa il doctor e ti propone di creare il profilo del primo canale ([Primi passi](#primi-passi)).
+**5. Rispondi alle domande di configurazione.** `/youtube:setup` ti chiede il tuo nome (lo usa per rivolgersi a te), se tieni le note in un vault Obsidian (facoltativo) e se proporrai miglioramenti al plugin. Scrive `~/.config/youtube-producer/config.yaml` ([Configurazione](#configurazione)), fa il doctor e ti propone di creare il profilo del primo canale ([Primi passi](#primi-passi)).
 
 **Hai finito quando** il riepilogo «Stato ambiente» del setup dice **«must ko 0»**, cioè nessun controllo obbligatorio fallito. Un esito giallo va bene se dipende da cose facoltative: l'accesso Google che non hai ancora configurato, un extra che non hai installato. Un esito rosso per spazio disco sotto i 60 GB va risolto prima di lavorare ([Problemi frequenti](#problemi-frequenti)). Puoi ricontrollare quando vuoi con `/youtube:setup doctor`.
 
@@ -294,7 +286,7 @@ repo_path: "~/youtube-producer"          # solo se proponi miglioramenti al plug
 | Cosa | Dove |
 |---|---|
 | Plugin installato | `~/.claude/plugins/` (non modificarlo mai a mano: si sovrascrive al primo aggiornamento) |
-| Dipendenze (venv, Node, thumbvision, MediaPipe) | `~/.claude/plugins/data/youtube-youtube-producer/` |
+| Dipendenze (venv, Node, thumbvision, MediaPipe; per rea-video `venv-rea/`, `models/rea/`, `rea-home/`) | `~/.claude/plugins/data/youtube-youtube-producer/` |
 | Modelli di trascrizione | `~/.whisper-models/` |
 | Extra Senko e BiRefNet | `~/.venvs/senko/`, `~/.venvs/rembg/` |
 | Profili, glossari e brand dei tuoi canali | `~/.config/youtube-producer/` |
@@ -309,6 +301,38 @@ L'agente migliora a ogni video, con più attenzione sulle thumbnail. Il metodo c
 - **Con la tua revisione (Tier B, facoltativo, spento di default).** Una lezione con prove sufficienti può diventare una proposta di miglioramento per il plugin, cioè una pull request sulla repo. Succede solo per i canali che elenchi in `learning_pr_channels` e il cui profilo ha `kind: own` e `share_lessons: true`; mai per clienti o canali personali. La PR nasce in bozza nel tuo clone della repo (`repo_path`), dopo il tuo OK, e la unisce una persona, mai l'agente. Prima clona la repo: `gh repo clone MikeIdeas2025/youtube-producer ~/youtube-producer`.
 - **Cosa non impara mai**: le regole fisse (niente modifiche generative ai volti, consenso, niente servizi a pagamento nell'agente, niente upload, niente pubblicazione, gate G1 e G2, nomi pubblici, bordi del ritaglio). Le soglie di qualità può solo renderle più severe.
 - **Comandi**: `/youtube:learn` (o «cosa hai imparato sulle thumbnail?») per il rapporto. All'avvio di Claude Code un avviso del plugin ti ricorda esiti da leggere o proposte in attesa, solo quando c'è qualcosa.
+
+## Smontare un video di riferimento (rea-video)
+
+Con l'extra **rea-video** l'agente ha un comando in più, `yt-reverse`, basato sul progetto open source rea-video (https://github.com/JuneYaooo/rea-video, licenza Apache-2.0). Prende una clip e la smonta inquadratura per inquadratura:
+
+- dove sono gli stacchi e le transizioni, e quanto dura ogni inquadratura;
+- come è fatta ogni inquadratura (ripresa dal vero, grafica, registrazione dello schermo, immagini generate con l'AI…);
+- che testo e che grafica compaiono sopra, e in quale secondo;
+- voce, musica ed effetti separati in tre tracce, con il tempo della musica e gli stacchi che cadono sul ritmo.
+
+L'agente guarda i fotogrammi, corregge le letture dello strumento dove servono i suoi occhi e ti scrive una **nota in italiano**: com'è costruita l'apertura, cosa si può provare sul tuo canale, cosa resta da verificare.
+
+**Quando lo usa.** Nei teardown dei primi 30–60 secondi (`/youtube:research`), per confrontare le aperture del tuo canale prima di scrivere i nuovi ganci (`/youtube:hook`) e come riferimento di ritmo e grafica per gli Shorts (`/youtube:shorts`). Per esempio:
+
+```
+/youtube:producer smonta i primi 30 secondi di ~/Movies/ep10/master.mp4 e confrontali con l'apertura dell'episodio 12
+```
+
+**Come si installa.** È un extra facoltativo: `/youtube:setup` te lo propone (`install.sh --with-reverse`, circa 0,5 GB, in un ambiente Python suo). Senza, i teardown si fanno come prima, da sottotitoli e fotogrammi. Per controllare se c'è: `!yt-reverse status` nel prompt di Claude Code (è pronto quando dice `"ready": true`), oppure `/youtube:setup doctor`, alla riga «rea-video (yt-reverse)». L'installazione la lanci tu: l'agente non installa l'extra da solo.
+
+**Solo in locale.** Gira sul Mac senza rete: i modelli si scaricano una volta, all'installazione, e si controllano con un'impronta (SHA-256). Niente chiavi, niente modelli di visione esterni, niente servizi a pagamento: le immagini le guarda l'agente, quindi, come per il resto del lavoro, i fotogrammi che legge passano da Claude. Non scarica video: lavora su file che hai sul Mac, del tuo canale o che gli dai tu. Dagli solo file che hai il diritto di avere (tuoi, del cliente, o con il permesso di chi li ha pubblicati); non scaricare video di altri da YouTube per questo. Di un video di altri guarda solo l'apertura (al massimo 60 secondi, e mai il video intero), non lo riusa mai e cancella tutto quando la nota è scritta. Le funzioni di rea-video per rifare un video con l'AI, i suoi servizi a pagamento e gli sponsor sono bloccati.
+
+**Limiti.**
+
+- Una clip alla volta fino a 5 minuti; di un video più lungo si analizza un tratto. Ogni tratto ha la sua cartella.
+- Da circa un minuto per 30 secondi di video a quasi 8 minuti per 5 minuti, con 3–5,5 GB di memoria (misurato su clip di prova sintetiche): le analisi lunghe l'agente le lancia in background.
+- Un pacchetto pesa da qualche decina di MB a centinaia per un master 4K: quelli dei tuoi master si cancellano dopo la nota.
+- Non capisce il parlato italiano: il dialogo viene dalla trascrizione del plugin.
+- Legge il testo a schermo con un modello inglese: le lettere accentate vanno controllate.
+- Descrive come è fatto un video, non dice perché ha funzionato.
+- Il report tecnico `report.html` è in inglese e porta il marchio REA-VIDEO: è un allegato per te, da non mandare al cliente così com'è. La sua seconda parte («Part two», «Remake it yourself») e i «Next steps» di `VIDEO.md` sono materiale di rea-video per rifare il video con l'AI: non sono un piano e non si applicano mai ai video di altri.
+- `report.html` non carica niente dalla rete; i file `.md` del pacchetto invece possono citare immagini online: aprili come testo, non nell'anteprima di Obsidian o VS Code.
 
 ## Dati e privacy
 
@@ -348,9 +372,9 @@ Non ci sono numeri di versione: ogni commit su `main` è una versione nuova. Un 
 
 | Problema | Cosa fare |
 |---|---|
-| I comandi `/youtube:*` non compaiono | Riavvia Claude Code. Poi `claude plugin list`: `youtube@youtube-producer` deve essere installato e abilitato (se è disabilitato: `claude plugin enable youtube@youtube-producer`). Se manca, ripeti il passo 3 |
-| «Repository not found» all'installazione | Non hai accettato l'invito (passo 1), l'hai accettato con un altro account GitHub, oppure manca `gh auth setup-git` (passo 2). Controlla con `gh repo view MikeIdeas2025/youtube-producer` |
-| L'installazione prova a clonare via SSH e fallisce («Permission denied (publickey)») | Hai una chiave SSH di un altro account GitHub. Rilancia `gh auth setup-git` e riprova; se non basta, `gh auth login` scegliendo HTTPS con l'account invitato |
+| I comandi `/youtube:*` non compaiono | Riavvia Claude Code. Poi `claude plugin list`: `youtube@youtube-producer` deve essere installato e abilitato (se è disabilitato: `claude plugin enable youtube@youtube-producer`). Se manca, ripeti il passo 1 |
+| «Repository not found» all'installazione | Controlla di aver scritto `MikeIdeas2025/youtube-producer` senza errori e di essere in rete: la repo è pubblica e non chiede credenziali. Prova ad aprire https://github.com/MikeIdeas2025/youtube-producer nel browser |
+| L'installazione prova a clonare via SSH e fallisce («Permission denied (publickey)») | Il tuo git è configurato per usare SSH con GitHub (una regola `insteadOf`: la vedi con `git config --global --get-regexp insteadOf`) e la chiave non funziona. Togli la regola o sistema la chiave: la repo si clona anche via HTTPS, senza credenziali |
 | L'avviso «manca il setup» continua a comparire | Lancia `/youtube:setup install` (non solo `/youtube:setup`, che con il setup già fatto fa solo il doctor) e riavvia Claude Code. Se resta, scrivi `!yt-config` e controlla `data_dir`, `setup_ok` e `setup_current` |
 | Un comando dell'agente viene bloccato dal guard | È voluto: il guard ferma pubblicazioni, API a pagamento, cancellazioni degli originali, push e merge. Se l'operazione ti serve davvero ed è sicura, falla tu nella sessione principale o nel terminale |
 | Troppe richieste di permesso, o l'agente si ferma dopo un permesso negato | Vedi [Dove lanciare Claude Code e i permessi](#dove-lanciare-claude-code-e-i-permessi): apri Claude Code da `~/youtube-studio` e aggiungi la lista di regole |
@@ -376,6 +400,7 @@ La disinstallazione non tocca i tuoi dati. Se vuoi togliere tutto, a mano e solo
 
 ## Licenze e crediti
 
+- **Crediti di terze parti**: `THIRD_PARTY_NOTICES.md` nella radice della repo elenca quello che la repo ridistribuisce e quello che l'installazione scarica, con le licenze. Tra questi **rea-video** (Apache-2.0, Copyright 2026 JuneYaooo, https://github.com/JuneYaooo/rea-video), incluso senza modifiche, e i modelli dell'extra `--with-reverse` (fra cui BandIt v2, CC BY-SA 4.0, e un modello di separazione UVR che il suo autore pubblica senza licenza dichiarata).
 - Attribuzioni e obblighi di licenza di tutto il materiale di terzi: `plugins/youtube/docs/yt/vendor/NOTICE.md` (video-use MIT, HyperFrames Apache-2.0, auto-editor, Senko, modelli whisper e Silero MIT, MediaPipe Apache-2.0, font SIL OFL Anton e Inter, dati delle misure di YouTube di Engaged Views CC BY 4.0).
 - La trascrizione può usare NVIDIA Parakeet TDT 0.6B v3, con licenza CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
 - **Remotion** (grafiche dei template dei canali propri) è gratuito per singoli e organizzazioni **fino a 3 persone, collaboratori inclusi**; oltre serve una licenza Company. Il plugin lo usa solo per canali `own` o `personal` dopo che hai confermato il conteggio nel profilo (`graphics_licence.status`); altrimenti usa HyperFrames, gratuito (Apache-2.0). Ai clienti si consegnano solo file finiti. Dettagli: `plugins/youtube/docs/yt/vendor/REMOTION_LICENSE_NOTE.md`.
@@ -398,7 +423,7 @@ Vuoi proporre una modifica? Le regole sono in `CONTRIBUTING.md`: lavora sempre s
 ```
 .claude-plugin/marketplace.json        marketplace «youtube-producer» per Claude Code (un plugin: youtube)
 .agents/plugins/marketplace.json       lo stesso marketplace per Codex
-README.md · CODEX.md · CONTRIBUTING.md
+README.md · CODEX.md · CONTRIBUTING.md · THIRD_PARTY_NOTICES.md
 plugins/youtube/                       il plugin (radice = ${CLAUDE_PLUGIN_ROOT})
   .claude-plugin/plugin.json           nome «youtube», senza versione (la versione è il commit)
   .codex-plugin/plugin.json            manifest per Codex: nome «youtube», versione (serve alla cache di Codex), skill e hook in codex/
@@ -414,7 +439,7 @@ plugins/youtube/                       il plugin (radice = ${CLAUDE_PLUGIN_ROOT}
   scripts/codex/build_skills.py        genera codex/skills/ da commands/ (CONTRIBUTING.md, «Versione Codex»)
   docs/yt/
     DESIGN.md                          design doc
-    knowledge/                         knowledge pack 01–13 (metodo in inglese, deliverable in italiano)
+    knowledge/                         knowledge pack 01–14 (metodo in inglese, deliverable in italiano)
     channels/_template.md              template del profilo canale
     templates/                         brief per la troupe, messaggio all'ospite, pre-test delle thumbnail
     SETUP-GOOGLE.md                    accesso Google in sola lettura

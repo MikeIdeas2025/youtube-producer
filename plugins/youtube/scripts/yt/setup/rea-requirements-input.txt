@@ -1,0 +1,13 @@
+# Input of the hash-pinned requirements of the rea-video venv (<data>/venv-rea, yt-reverse).
+# rea-video 0.1.0 core dependencies + the [ocr] extra for Python 3.12 (NOT [asr]: the producer never uses rea's speech
+# recognition), with the four native packages pinned explicitly. The wheel itself (vendor/rea-video/) is installed on
+# top with --no-deps after its sha256 check. rea-overrides.txt drops opencv-python (pulled in by rapidocr-onnxruntime,
+# it would overwrite the cv2 of opencv-python-headless with OpenCV 5). Regenerate both lock files with the commands in
+# vendor/rea-video/README.md.
+numpy==2.5.5
+onnxruntime==1.32.0
+opencv-python-headless==4.14.0.94
+rapidocr-onnxruntime==1.4.4
+Pillow>=9.0
+PyYAML>=6.0
+videomd>=1.2

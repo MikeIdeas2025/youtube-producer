@@ -1,0 +1,3 @@
+# Override for the rea-video venv: rapidocr-onnxruntime declares opencv-python, which would overwrite the cv2 of
+# opencv-python-headless (rea pins <5). The marker never matches, so opencv-python is never installed.
+opencv-python ; sys_platform == "never"

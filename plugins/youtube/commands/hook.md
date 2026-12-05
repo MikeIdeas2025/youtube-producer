@@ -57,6 +57,7 @@ Rules that override everything below:
    - `thumbs/concepts.json` if `/youtube:thumbnail` already ran.
    - `project.json`.
 5. **Packaging**: the locked or shortlisted title and thumbnail concept (the packaging note, the operator's or his packaging skill's, or what the operator wrote in the request). Without packaging, C1 cannot be scored: ask for it, or score C1 against the episode premise and say so.
+6. **Openings already measured** (optional): research teardown notes of the last 30 days and, when `yt-reverse status` says `"ready": true`, a shot-level breakdown of the channel's last 2–3 openings from their local masters (`--clip 0-60`, one `-o` per master; `14-reverse-engineering.md` §0, §2, §3, §4, §6 item 9 and §7; delete the packages after the note, `14` §8): first frame, first cut, on-screen text timing and time to the first proof shown, read against C1 and C6–C8. Not ready (not installed or a check failing): frames and `yt-timeline-view`, as today. Never on a third-party file the agent fetched (`14` §3).
 
 Toolkit commands are on the Bash PATH while the plugin is enabled: call them by bare name, never through the plugin cache.
 

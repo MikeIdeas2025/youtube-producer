@@ -417,7 +417,7 @@ def test_toolkit_commands():
     if not links:
         raise Skip("bin/ senza symlink (copia installata da Codex)")
     assert names == links, (names, links)
-    assert len(names) == 31 and "thumbvision" in names and "yt-install" in names, names
+    assert len(names) == 32 and "thumbvision" in names and "yt-install" in names, names
     assert all(n == "thumbvision" or n.startswith("yt-") for n in names) and "yt-dlp" not in names
 
 
