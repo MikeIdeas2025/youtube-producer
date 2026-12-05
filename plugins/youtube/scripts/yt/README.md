@@ -222,14 +222,15 @@ che trova nello stato di rea; `sandbox-exec`; `arch -c` (svuota l'ambiente). Gli
 `$*`…, anche dietro `env`, `arch`, `nohup`, `coproc`, `find -exec`, `xargs` e negli alias di git con `!`) e le parole
 di `set --` si controllano come comandi, qualunque cosa ne faccia il codice (oltre 24 parole, le code che partono da
 `$0`, `$1` o da un comando che il guard conosce: un elenco di mille file resta un controllo lineare; con più di 16
-nomi di comando tra quelle parole il comando è bloccato come troppo complesso). Il codice di un
+nomi di comando tra quelle parole, oltre a `$0` e `$1`, il comando è bloccato come troppo complesso). Il codice di un
 interprete scritto nel comando (`python -c`, `python -` o uno here-doc letto da python, `node -e`, `perl -e`, `ruby -e`,
 `php -r`, `osascript -e`, `Rscript -e`, `deno eval`, `bun -e`) non nomina il vault fuori dalle cartelle
 `vault.deliverables`, una cartella `.obsidian`, `Library/Mobile Documents` o `Library/CloudStorage`. È un controllo sul
-testo: restano fuori il codice di un interprete che costruisce il percorso mentre gira (o gli arriva da un file, da una
-pipe o da `<<<`), uno here-doc dentro il codice tra virgolette di `bash -c`, `sh -c` o `eval` o con il delimitatore
+testo: restano fuori il codice di un interprete che costruisce il percorso mentre gira (o gli arriva da un file, anche
+`/dev/stdin` o `/dev/fd/0`, da una pipe o da `<<<`), un interprete lanciato attraverso una variabile, uno here-doc
+dentro il codice tra apici o virgolette di `bash -c`, `sh -c` o `eval` o con il delimitatore
 scritto con `\` o che non è un nome semplice (in un comando su più righe anche le righe che seguono un `<<` scritto tra
-virgolette, che il guard legge come testo di uno here-doc), il codice scritto in un file e poi lanciato (anche config e hook di git), i nomi costruiti mentre un
+apici o virgolette, che il guard legge come testo di uno here-doc), il codice scritto in un file e poi lanciato (anche config e hook di git), i nomi costruiti mentre un
 programma gira (anche un argomento che è l'uscita di un comando, `"$(…)"`) e le parole che il codice di `bash -c` usa
 come dati o rimette in un altro ordine (un percorso che arriva a un comando come `"$1"`); con queste forme possono
 passare anche scritture nel vault. Per vault, cartelle sincronizzate e rete la difesa vera è `yt-reverse`, che fa

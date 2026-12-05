@@ -26,10 +26,11 @@
 #      comando (python -c, python - o uno here-doc letto da python, node -e/-p/--eval/--print, perl -e/-E, ruby -e,
 #      php -r, osascript -e, Rscript -e, deno eval, bun -e) non nomina per esteso il vault fuori da quelle cartelle,
 #      una cartella .obsidian, Library/Mobile Documents o Library/CloudStorage (al meglio: un percorso costruito
-#      mentre gira, il codice in un file e quello che arriva all'interprete da una pipe o da <<< restano fuori, e
-#      così uno here-doc dentro il codice tra virgolette di bash -c, sh -c o eval, o con il delimitatore scritto
-#      con \ o che non è un nome semplice; in un comando su più righe anche le righe che seguono un << scritto tra
-#      virgolette, che il guard legge come testo di uno here-doc)
+#      mentre gira, il codice in un file (anche /dev/stdin o /dev/fd/0) e quello che arriva all'interprete da una
+#      pipe o da <<< restano fuori, e così un interprete lanciato attraverso una variabile, uno here-doc dentro il
+#      codice tra apici o virgolette di bash -c, sh -c o eval, o con il delimitatore scritto con \ o che non è un
+#      nome semplice; in un comando su più righe anche le righe che seguono un << scritto tra apici o virgolette,
+#      che il guard legge come testo di uno here-doc)
 #   8. apprendimento (13-learning-loop §9): `yt-learn propose-pr` (anche python …/learn.py propose-pr, o dentro un
 #      python -c/node -e), `git push`, `gh pr merge|create|ready` e `gh api` che scrive su PR o branch: la PR di
 #      apprendimento la apre solo la sessione principale con l'OK dell'operatore, e il merge è sempre umano.
@@ -89,8 +90,8 @@
 #      parola, e ogni coda di parole come comando e come testo unito), qualunque cosa faccia il codice; così, sempre,
 #      le parole di `set -- …`. Un argomento che è l'uscita di un comando (`"$(…)"`) si controlla come testo; oltre 24
 #      parole, le code partono da $0, da $1 e dalle parole che sono, o hanno come primo pezzo prima di uno spazio, il
-#      nome intero di un comando con regole (yt-thumb_01.png o git1 no, 'time lapse.mp4' sì; più di 16: bloccato come
-#      troppo complesso). Restano fuori le parole che il codice usa come dati o rimette in un altro ordine (un "$1" che
+#      nome intero di un comando con regole (yt-thumb_01.png o git1 no, 'time lapse.mp4' sì; più di 16, oltre a $0 e
+#      $1: bloccato come troppo complesso). Restano fuori le parole che il codice usa come dati o rimette in un altro ordine (un "$1" che
 #      diventa il file di cp o rm). Anche i comandi che git lancia valgono come `bash -c`: rebase --exec|-x,
 #      bisect run, submodule foreach, filter-branch --*-filter, difftool -x, --upload-pack|--receive-pack|--exec, URL
 #      ext::, alias con ! e le chiavi che sono un comando (core.pager, pager.*, core.editor, sequence.editor,
@@ -137,7 +138,7 @@
 set -u
 
 case "${1:-}" in
-  -h|--help) sed -n '2,136p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,137p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 
 if [ "${1:-}" = "--codex" ]; then
