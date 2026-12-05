@@ -26,7 +26,10 @@
 #      comando (python -c, python - o uno here-doc letto da python, node -e/-p/--eval/--print, perl -e/-E, ruby -e,
 #      php -r, osascript -e, Rscript -e, deno eval, bun -e) non nomina per esteso il vault fuori da quelle cartelle,
 #      una cartella .obsidian, Library/Mobile Documents o Library/CloudStorage (al meglio: un percorso costruito
-#      mentre gira, il codice in un file e quello che arriva all'interprete da una pipe o da <<< restano fuori)
+#      mentre gira, il codice in un file e quello che arriva all'interprete da una pipe o da <<< restano fuori, e
+#      così uno here-doc dentro il codice tra virgolette di bash -c, sh -c o eval, o con il delimitatore scritto
+#      con \ o che non è un nome semplice; in un comando su più righe anche le righe che seguono un << scritto tra
+#      virgolette, che il guard legge come testo di uno here-doc)
 #   8. apprendimento (13-learning-loop §9): `yt-learn propose-pr` (anche python …/learn.py propose-pr, o dentro un
 #      python -c/node -e), `git push`, `gh pr merge|create|ready` e `gh api` che scrive su PR o branch: la PR di
 #      apprendimento la apre solo la sessione principale con l'OK dell'operatore, e il merge è sempre umano.
@@ -134,7 +137,7 @@
 set -u
 
 case "${1:-}" in
-  -h|--help) sed -n '2,133p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,136p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 
 if [ "${1:-}" = "--codex" ]; then

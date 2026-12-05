@@ -227,7 +227,9 @@ interprete scritto nel comando (`python -c`, `python -` o uno here-doc letto da 
 `php -r`, `osascript -e`, `Rscript -e`, `deno eval`, `bun -e`) non nomina il vault fuori dalle cartelle
 `vault.deliverables`, una cartella `.obsidian`, `Library/Mobile Documents` o `Library/CloudStorage`. È un controllo sul
 testo: restano fuori il codice di un interprete che costruisce il percorso mentre gira (o gli arriva da un file, da una
-pipe o da `<<<`), il codice scritto in un file e poi lanciato (anche config e hook di git), i nomi costruiti mentre un
+pipe o da `<<<`), uno here-doc dentro il codice tra virgolette di `bash -c`, `sh -c` o `eval` o con il delimitatore
+scritto con `\` o che non è un nome semplice (in un comando su più righe anche le righe che seguono un `<<` scritto tra
+virgolette, che il guard legge come testo di uno here-doc), il codice scritto in un file e poi lanciato (anche config e hook di git), i nomi costruiti mentre un
 programma gira (anche un argomento che è l'uscita di un comando, `"$(…)"`) e le parole che il codice di `bash -c` usa
 come dati o rimette in un altro ordine (un percorso che arriva a un comando come `"$1"`); con queste forme possono
 passare anche scritture nel vault. Per vault, cartelle sincronizzate e rete la difesa vera è `yt-reverse`, che fa
