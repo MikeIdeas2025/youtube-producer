@@ -22,7 +22,15 @@
 #   7. scritture (redirezioni, cp, mv, tee, rm, touch, mkdir, ln, rsync…) nel vault Obsidian fuori dalle cartelle
 #      deliverable dei profili canale (`vault.deliverables`, relative al vault) e sempre in .obsidian/; solo se un
 #      vault è configurato (vault_path in ~/.config/youtube-producer/config.yaml o YT_VAULT). Vault configurato e
-#      nessun profilo con vault.deliverables = nel vault non si scrive
+#      nessun profilo con vault.deliverables = nel vault non si scrive. Anche il codice di un interprete scritto nel
+#      comando (python -c, python - o uno here-doc letto da python, node -e/-p/--eval/--print, perl -e/-E, ruby -e,
+#      php -r, osascript -e, Rscript -e, deno eval, bun -e) non nomina per esteso il vault fuori da quelle cartelle,
+#      una cartella .obsidian, Library/Mobile Documents o Library/CloudStorage (al meglio: un percorso costruito
+#      mentre gira, il codice in un file (anche /dev/stdin o /dev/fd/0) e quello che arriva all'interprete da una
+#      pipe o da <<< restano fuori, e così un interprete lanciato attraverso una variabile, uno here-doc dentro il
+#      codice tra apici o virgolette di bash -c, sh -c o eval, o con il delimitatore scritto con \ o che non è un
+#      nome semplice; in un comando su più righe anche le righe che seguono un << scritto tra apici o virgolette,
+#      che il guard legge come testo di uno here-doc)
 #   8. apprendimento (13-learning-loop §9): `yt-learn propose-pr` (anche python …/learn.py propose-pr, o dentro un
 #      python -c/node -e), `git push`, `gh pr merge|create|ready` e `gh api` che scrive su PR o branch: la PR di
 #      apprendimento la apre solo la sessione principale con l'OK dell'operatore, e il merge è sempre umano.
@@ -61,9 +69,9 @@
 #      comandi i cui argomenti il guard legge già (scritture, find, xargs, git, gh, yt-*, ffmpeg, which…); per quel
 #      comando il resto da un comando con regole in poi (env, ln, rm, cp, bash, python, rea-video, yt-reverse…) si
 #      controlla come comando annidato, e uno here-doc letto da una shell dietro di lui (arch bash <<EOF) come comandi.
-#      Un'opzione che svuota l'ambiente di un programma sconosciuto (arch -c) non si riconosce; i comandi che git
-#      lancia (rebase --exec, alias con !, core.pager…) si controllano come bash -c (regola N). Niente codice
-#      costruito mentre gira (bash -c "$(…)", eval "$(…)", trap "$(…)", xargs che
+#      arch -c (lancia il programma con l'ambiente vuoto, come env -i) è bloccato; i comandi che git lancia (rebase
+#      --exec, alias con !, core.pager…) e gli argomenti di bash -c si controllano come bash -c (regola N). Niente
+#      codice costruito mentre gira (bash -c "$(…)", eval "$(…)", trap "$(…)", xargs che
 #      costruisce il comando, env {} o sh -c {}). NOME= dentro testo che la shell non esegue (virgolette doppie
 #      letterali, here-doc di dati o di codice python, argomenti come make ENV=dev) non conta. `ln` (e link, gln,
 #      cp -l|-s, install -l, pax -rwl, rsync --link-dest; cpio -pl sempre) non punta a originali, vault, cartelle
@@ -77,15 +85,23 @@
 #   N. lanciatori: `_run <comando> …` e `bash|sh|zsh <script> …` valgono come il comando che lanciano
 #      (`bash …/_run yt-learn propose-pr` = `yt-learn propose-pr`); le regole valgono anche dentro `bash -c` con le
 #      opzioni unite (`bash -lc`, `sh -ec`, `zsh -xc`), dentro `find -exec …` e dopo le parole chiave della shell
-#      (`if`, `then`, `do`, `{`, `!`…). Anche i comandi che git lancia valgono come `bash -c`: rebase --exec|-x,
+#      (`if`, `then`, `do`, `{`, `!`…). Le parole dopo il codice di `bash -c` (anche dietro env, arch, nohup, xcrun,
+#      coproc, find -exec, xargs…) arrivano al codice come $0, $1…, "$@" e $*: si controllano come comandi (ogni
+#      parola, e ogni coda di parole come comando e come testo unito), qualunque cosa faccia il codice; così, sempre,
+#      le parole di `set -- …`. Un argomento che è l'uscita di un comando (`"$(…)"`) si controlla come testo; oltre 24
+#      parole, le code partono da $0, da $1 e dalle parole che sono, o hanno come primo pezzo prima di uno spazio, il
+#      nome intero di un comando con regole (yt-thumb_01.png o git1 no, 'time lapse.mp4' sì; più di 16, oltre a $0 e
+#      $1: bloccato come troppo complesso). Restano fuori le parole che il codice usa come dati o rimette in un altro ordine (un "$1" che
+#      diventa il file di cp o rm). Anche i comandi che git lancia valgono come `bash -c`: rebase --exec|-x,
 #      bisect run, submodule foreach, filter-branch --*-filter, difftool -x, --upload-pack|--receive-pack|--exec, URL
 #      ext::, alias con ! e le chiavi che sono un comando (core.pager, pager.*, core.editor, sequence.editor,
 #      core.sshCommand, diff.external, filtri, credential.helper…) date con -c, clone -c, git config o
 #      GIT_CONFIG_PARAMETERS, e le variabili GIT_PAGER, GIT_EDITOR, EDITOR, GIT_SEQUENCE_EDITOR, GIT_SSH_COMMAND…
 #      scritte nel comando; un alias senza ! vale come git <valore> (`git -c alias.p=push p` = `git push`);
-#      --config-env su quelle chiavi è bloccato. Limite: configurazione e hook di git scritti in un file (.git/config,
-#      ~/.gitconfig, include.path, core.hooksPath, .gitattributes), i programmi git-<nome> nel PATH e un alias che
-#      esegue i suoi argomenti ('!sh -c "$1"', come bash -c "$1") restano fuori
+#      --config-env su quelle chiavi è bloccato; gli argomenti di un alias con ! sono i suoi $1, $2… (git lancia
+#      sh -c '<alias> "$@"' '<alias>' <argomenti>). Limite: configurazione e hook di git scritti in un file
+#      (.git/config, ~/.gitconfig, include.path, core.hooksPath, .gitattributes) e i programmi git-<nome> nel PATH
+#      restano fuori
 #
 # Codex (codex/hooks.json): `guard.sh --codex pre` (PreToolUse su Bash, apply_patch e strumenti MCP) e `guard.sh --codex prompt`
 # (UserPromptSubmit). Codex non dice quale agente lancia il comando, quindi il guard si accende per thread (sessione)
@@ -122,7 +138,7 @@
 set -u
 
 case "${1:-}" in
-  -h|--help) sed -n '2,121p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,137p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 
 if [ "${1:-}" = "--codex" ]; then
@@ -389,14 +405,22 @@ def expand(tok, cwd, env):
     return os.path.normpath(t)
 
 
+VARIANTS_CACHE = {}                # variants() nella decisione in corso: un percorso si risolve una volta
+
+
 def variants(path):
-    """Percorso normalizzato + percorso con i symlink risolti (per alias del vault o di work/)."""
+    """Percorso normalizzato + percorso con i symlink risolti (per alias del vault o di work/). Nella stessa decisione
+    lo stesso percorso si risolve una volta (le parole di sh -c tornano in più code dello stesso elenco)."""
+    if _DECIDING[0] and path in VARIANTS_CACHE:
+        return VARIANTS_CACHE[path]
     out = {nfc(path)}
     if not GLOB.search(path):
         try:
             out.add(nfc(os.path.realpath(path)))
         except OSError:
             pass
+    if _DECIDING[0]:
+        VARIANTS_CACHE[path] = out
     return out
 
 
@@ -1105,12 +1129,14 @@ _DECIDING = [0]
 
 
 def one_decision(fn):
-    """Una decisione dell'hook (decide, decide_codex): tetto di lavoro e cache dei corpi ripartono da zero una volta
-    sola, anche se decide_codex chiama decide."""
+    """Una decisione dell'hook (decide, decide_codex): tetto di lavoro, cache dei corpi, degli esiti di rea_state_hit
+    e dei percorsi risolti ripartono da zero una volta sola, anche se decide_codex chiama decide."""
     def wrapper(*args, **kwargs):
         if not _DECIDING[0]:
             SUBST_WORK[0] = 0
             SUBST_CACHE.clear()
+            REA_HIT_CACHE.clear()
+            VARIANTS_CACHE.clear()
         _DECIDING[0] += 1
         try:
             return fn(*args, **kwargs)
@@ -1456,6 +1482,14 @@ def _check_rules(argv, redirs, state, depth):
         nested, what = "" if nested.startswith("-") else nested, "trap"
     if nested:
         check_code(nested, exe, what, state, cmd_env, depth)
+    # gli argomenti dopo il codice di bash -c ($0, $1…, "$@", $*) e le parole di set -- si controllano come codice,
+    # qualunque cosa ne faccia il resto del comando (check_positional)
+    if exe in SHELLS and shell_has_c(args):
+        check_positional(shell_opts(args)[1][1:], f"{exe} -c", state, cmd_env, depth)
+    elif exe == "set":
+        check_positional(set_words(args), "set --", state, cmd_env, depth)
+    if exe == "arch":
+        check_arch(args)
 
     # N. lanciatori: bash|sh|zsh <script> … e _run <comando> … valgono come il comando che lanciano; anche i comandi
     # di find -exec e quelli che git lancia (git_runs)
@@ -1544,6 +1578,10 @@ def _check_rules(argv, redirs, state, depth):
     # 9. rea-video solo attraverso yt-reverse (con le assegnazioni davanti: env -S '…${A}…' le usa)
     check_rea(a, cwd, cmd_env)
 
+    # 7. codice di un interprete scritto nel comando che nomina il vault, .obsidian o una cartella sincronizzata
+    for code in inline_code(exe, args):
+        check_inline_code(code, exe, cmd_env)
+
     # 6/7. scritture distruttive e vault
     if exe in ("rm", "unlink", "rmdir", "trash", "srm"):
         for t in positionals(args):
@@ -1626,7 +1664,8 @@ WRAPPED_TRIGGERS = ({"env", "ln", "gln", "link", "rm", "unlink", "rmdir", "trash
                      "unzip", "rea-video", "rea_video", "yt-reverse", "sandbox-exec", "unset", "read", "printf",
                      "print", "mapfile", "readarray", "getopts", "let", "set", "setenv", "launchctl", "trap", "source",
                      "eval", "alias", "exec", "sudo", "doas", "nohup", "xargs", "find", "git", "gh", "yt-learn", "npx",
-                     "npm", "hyperframes", "yt-dlp", "curl", "wget", "osascript", "pip", "pip3", "uv", "uvx", "pipx"}
+                     "npm", "hyperframes", "yt-dlp", "curl", "wget", "osascript", "pip", "pip3", "uv", "uvx", "pipx",
+                     "arch"}
                     | SHELLS | DECLARE)                # e REA_TREE_VERBS (definito più sotto)
 CODE_INTERP = {"pythonw", "py", "osascript", "bun", "deno", "php", "lua", "nodejs"}
 CODE_OPTS = {"-c", "-e", "-E", "-r", "-p", "--eval", "--print", "-x"}
@@ -1761,6 +1800,306 @@ def check_code(nested, exe, what, state, cmd_env, depth, raw_first=False):
         analyze(wide, sub, depth + 1)
     check_env_raw_text(nested)
     check_env_raw_text(wide)
+
+
+# VF2-ARGS-1: le parole dopo il codice di sh -c (bash, zsh, dash, ksh…, anche dietro env, arch, nohup, xcrun, coproc,
+# find -exec, xargs…) arrivano al codice come $0, $1…, "$@" e $*, e il codice le può eseguire: $1, ${1}, "$0", eval
+# "$1", "$@", "${@:3}", $*. Si controllano come codice sempre, qualunque cosa faccia il codice (anche se le stampa
+# soltanto): ogni parola come lo script di bash -c (NOME= protetto sul testo, poi l'analisi, anche con le variabili
+# note espanse) e ogni coda di parole anche come comando ("$@") e come testo unito ($*, eval "$*"). Fino a
+# POSITIONAL_ALL parole tutte le code; oltre, le code che partono da $0, da $1 o da una parola che può essere un
+# comando con regole (positional_starts): controllarle tutte costerebbe il quadrato delle parole, e un elenco lungo di
+# file (sh -c '…' _ f1 … f1000, find … -exec sh -c '…' _ {} +) passerebbe per «troppo complesso». Una parola o una
+# coda di sole parole semplici (POSITIONAL_WORD: niente spazi, apici, $ né operatori) è già il comando che la shell
+# leggerebbe dal testo: si controlla quel comando senza rileggere il testo.
+# Lo stesso, sempre, per le parole di set -- (e set a b, set -e a b): i modi di espandere i parametri posizionali
+# sono troppi per riconoscerli nel testo (${1?}, ${!#}, eval \$$#, $_, in zsh $=1 e $argv, un eval o un livello
+# diverso da quello di set). Un argomento che è l'uscita di un comando ("$(…)") si controlla come testo: il suo
+# valore resta fuori (nome costruito mentre gira). Le parole che il codice usa come dati (un "$1" che diventa il file
+# di un comando) non si sostituiscono nel codice: restano fuori.
+POSITIONAL_ZERO = {"_", "x", "-", "--"} | SHELLS     # $0 segnaposto di sh -c '…' x …
+POSITIONAL_ALL = 24                                  # fino a tante parole si controllano tutte le code
+POSITIONAL_HEADS_MAX = 16                            # oltre, al massimo tante teste di comando (più $0 e $1)
+POSITIONAL_WORD = re.compile(r"[\w./+@%:,=~-]+")      # parola semplice: la shell la legge così com'è (anche ~/…)
+HEAD_SPLIT_RE = re.compile(r"[\s;&|()<>]")
+
+
+def set_words(args):
+    """set [opzioni] [--|-] PAROLE: le parole che diventano $1, $2… (set -- a b, set - a b, set -e a b, set a b)."""
+    i = 0
+    while i < len(args):
+        t = args[i]
+        if t in ("--", "-"):
+            return args[i + 1:]
+        if t[:1] in "-+" and len(t) > 1:              # set -euo pipefail: -o prende un valore; zsh/ksh set -A NOME
+            i += 2 if t[-1] in "oA" else 1           # valori riempie un array, non i parametri posizionali
+            continue
+        return args[i:]
+    return []
+
+
+def _positional_code(text, state, cmd_env, depth, argv=None):
+    """Un testo che arriva al codice come parametro posizionale, controllato come codice di shell. Se non si analizza
+    (un apostrofo in un testo qualsiasi: x "l'episodio"), i controlli prudenti valgono per quel testo, non per tutto
+    il comando. Una parola semplice (POSITIONAL_WORD) o argv, le parole semplici di cui text è il testo unito: niente da
+    espandere, nessuna sostituzione né operatore, quindi l'analisi di text è il controllo di quel comando (come in
+    analyze, fuori da una pipe) e si fa senza rileggere il testo; per argv anche NOME= protetto sul testo è già
+    controllato parola per parola (una parola semplice non ha apici che lo nascondano né spazi che lo dividano)."""
+    if argv is None:
+        check_env_raw_text(text)
+        if POSITIONAL_WORD.fullmatch(text):
+            argv = [text]
+    if argv is not None:
+        subst_spend(len(argv) + 4 if len(argv) > 1 else len(text) // SCAN_COST + 4)
+        sub = dict(state)
+        sub.update(env=dict(cmd_env), piped_out=False, pipe_rest=[])
+        cmd = list(argv)
+        WRAPPED_INNER.append(cmd)                 # check_positional prova già ogni coda: (b) di check_wrapped no
+        try:
+            check_command(cmd, [], sub, depth + 1)
+        except Block:
+            raise
+        except Exception:
+            raw_fallback(text)
+        finally:
+            WRAPPED_INNER.pop()
+        return
+    wide = expand_vars(text, cmd_env)
+    if wide != text:
+        check_env_raw_text(wide)
+    for t in dict.fromkeys((text, wide)):
+        subst_spend(len(t) // SCAN_COST + 4)
+        sub = dict(state)
+        sub["env"] = dict(cmd_env)
+        try:
+            analyze(t, sub, depth + 1)
+        except Block:
+            raise
+        except Exception:
+            raw_fallback(t)
+
+
+def head_name(name, anycase=True):
+    """name (un nome di programma senza cartella) è la testa di un comando con regole: un nome di POSITIONAL_HEADS, in
+    maiuscolo o minuscolo (su un disco che non distingue le maiuscole, macOS o Windows, ENV lancia env) o, con
+    anycase falso, esatto salvo i nomi che le regole stesse leggono in minuscolo (HEADS_ANYCASE: regola 9); con la
+    versione attaccata solo gli interpreti e pip (HEADS_VERSIONED: python3.12, Python3, pip3); un comando del toolkit
+    che esiste (toolkit_head: yt-reverse, yt-learn…); hyperframes anche dentro un nome (come la regola 1), ma non in
+    un file di dati (.png, .mp4…). Così un file non diventa un comando per una parte o per la forma del nome:
+    yt-thumb_0001.png, yt-clip-07, hyperframes_0001.png, git1, find.1 restano dati."""
+    low = name.lower()
+    return (name in POSITIONAL_HEADS or (anycase and low in POSITIONAL_HEADS) or low in HEADS_ANYCASE
+            or low.rstrip("0123456789.") in HEADS_VERSIONED or toolkit_head(low)
+            or ("hyperframes" in low and not DATA_EXT_RE.search(low)))
+
+
+_TOOLKIT_HEADS = []
+
+
+def toolkit_head(low):
+    """low (un nome in minuscolo) è un comando del toolkit: uno dei lanciatori yt-* nelle cartelle bin del plugin
+    (bin/ e scripts/yt/bin/, letti una volta; anche senza l'estensione, yt-reverse.cmd). Se non si leggono vale la
+    forma (TOOLKIT_NAME_RE)."""
+    if not _TOOLKIT_HEADS:
+        root, names = os.environ.get("GUARD_PLUGIN_ROOT") or "", set()
+        for d in ((os.path.join(root, "bin"), os.path.join(root, "scripts", "yt", "bin")) if root else ()):
+            try:
+                names |= {n for f in os.listdir(d) for n in (f.lower(), os.path.splitext(f.lower())[0])
+                          if n.startswith("yt-")}
+            except OSError:
+                pass
+        _TOOLKIT_HEADS.append(frozenset(names))
+    if _TOOLKIT_HEADS[0]:
+        return low in _TOOLKIT_HEADS[0]
+    return TOOLKIT_NAME_RE.fullmatch(low) is not None
+
+
+def positional_head(w, env=None):
+    """La parola w, all'inizio di una coda, mette in testa un comando su cui il guard (o Codex) ha regole: il suo primo
+    pezzo senza apici (rm in 'rm -rf') o la parola intera, con le variabili note espanse, è un nome di head_name (anche
+    come percorso, /bin/rm), NOME=…, un nome che comincia calcolato ($X, `…`, $(…)); o la parola nomina rea. Il primo
+    pezzo di una parola con spazi (diventa un comando solo spezzato, $1 senza virgolette) si confronta esatto:
+    «Screen Recording 01.mov», il nome delle registrazioni dello schermo del Mac, resta un file. Un nome di file
+    qualsiasi no, anche con spazi, ~ o "$DIR"/: un elenco di file resta un elenco di dati. Gli operatori dentro una
+    parola (a; rm …) li legge già il testo unito delle code da $0 e da $1, che contiene tutte le parole."""
+    if "$" in w:
+        w = expand_vars(w, env or {})
+    if REA_TOKEN_RE.search(w) or CAPSULE_RE.search(w):
+        return True
+    first = HEAD_SPLIT_RE.split(w.lstrip(" \t\n({!"), 1)[0].replace("'", "").replace('"', "").replace("\\", "")
+    if ASSIGN_RE.match(first):
+        return True
+    whole = not re.search(r"\s", w)
+    for name in {os.path.basename(first), os.path.basename(w)}:
+        if name[:1] in ("$", "`") or head_name(name, whole):
+            return True
+    return False
+
+
+def positional_starts(words, env=None):
+    """Dove comincia una coda di parole da controllare come comando: ovunque fino a POSITIONAL_ALL parole; oltre, da
+    $0, da $1 e da ogni parola che può essere la testa di un comando con regole (positional_head). Con più di
+    POSITIONAL_HEADS_MAX teste in un elenco lungo ogni coda costerebbe di nuovo tutto l'elenco (sh -c '…' x rm rm …
+    rm): troppo lavoro per l'hook, che in Codex scaduto lascerebbe passare il comando. Si blocca, come il budget."""
+    if len(words) <= POSITIONAL_ALL:
+        return range(len(words))
+    starts = [k for k, w in enumerate(words) if k < 2 or positional_head(w, env)]
+    if len(starts) > POSITIONAL_HEADS_MAX + 2:
+        raise BudgetBlock(f"comando troppo complesso da controllare ({len(words)} argomenti di sh -c o set --, più di "
+                          f"{POSITIONAL_HEADS_MAX} con il nome di un comando): dividilo in più comandi")
+    return starts
+
+
+def plain_tails(words):
+    """plain[k]: le parole da k in poi sono tutte semplici (POSITIONAL_WORD): il loro testo unito è quel comando."""
+    plain = [True] * (len(words) + 1)
+    for k in range(len(words) - 1, -1, -1):
+        plain[k] = plain[k + 1] and bool(POSITIONAL_WORD.fullmatch(words[k]))
+    return plain
+
+
+def check_positional(words, what, state, cmd_env, depth):
+    """VF2-ARGS-1 (sopra): ogni parola posizionale come codice e ogni coda di parole come comando e come testo unito.
+    Come i controlli speculativi di check_wrapped: in Codex un bersaglio relativo trovato qui conta solo per la prima
+    parte di C4 (src/, .mp4/.mov, glob)."""
+    words = list(words)
+    if not words:
+        return
+    deeper(depth, what)
+    plain = plain_tails(words)
+    SPECULATIVE[0] += 1
+    try:
+        for w in words:
+            _positional_code(w, state, cmd_env, depth)
+        for k in positional_starts(words, cmd_env):   # "$@", "${@:17}"…: parole già lette, un'unità l'una
+            tail = words[k:]
+            subst_spend(len(tail) + 4)
+            sub = dict(state)
+            sub["env"] = dict(cmd_env)
+            WRAPPED_INNER.append(tail)            # le code che (b) di check_wrapped proverebbe sono già qui
+            try:
+                check_command(tail, [], sub, depth + 1)
+            except Block:
+                raise
+            except Exception:
+                raw_fallback(" ".join(tail))
+            finally:
+                WRAPPED_INNER.pop()
+            if len(tail) > 1:
+                _positional_code(" ".join(tail), state, cmd_env, depth, tail if plain[k] else None)
+    finally:
+        SPECULATIVE[0] -= 1
+
+
+# arch -c (come env -i ed exec -c): lancia il programma con l'ambiente vuoto, cioè senza HOME e le altre variabili
+# protette. Le opzioni di arch stanno prima del programma (la prima parola senza trattino) e arch le legge come
+# getopt_long_only: con uno o due trattini (-c e --c, -arch e --arch), il valore nella parola dopo o dopo = (-arch
+# arm64, --arch=arm64, -d NOME, -e=NOME=…); arch, d ed e prendono un valore, ogni altra opzione è il nome di
+# un'architettura (-arm64, --x86_64…). arch non ha --clean. Si blocca c in ogni grafia prima del programma, anche nel
+# posto di un valore (-d -c: nel dubbio).
+ARCH_VALUE_OPTS = {"arch", "d", "e"}
+
+
+def check_arch(args):
+    i, n = 0, len(args)
+    while i < n and args[i].startswith("-"):
+        name = args[i].lstrip("-")
+        if name.split("=", 1)[0] == "c":
+            raise Block("arch -c: lancia il programma con l'ambiente vuoto, cioè senza HOME e le altre variabili "
+                        "protette (regola 9)")
+        i += 1
+        if name in ARCH_VALUE_OPTS and i < n and not args[i].startswith("-"):
+            i += 1                                # il valore (-arch arm64, -d NOME) non è il programma
+
+
+# Codice di un interprete scritto nel comando (python -c, python - o python che legge uno here-doc, node -e/-p/--eval/
+# --print, perl -e/-E, ruby -e, php -r, osascript -e, Rscript -e, deno eval, bun -e) che nomina per esteso un posto
+# rifiutato: il vault fuori dalle cartelle vault.deliverables dei profili, una cartella .obsidian, Library/Mobile
+# Documents o Library/CloudStorage (lo stato di rea lo vede già check_rea_code). Restringe, non chiude: un percorso
+# costruito mentre gira (os.path.join, variabili del linguaggio, os.environ), il codice in un file e quello che arriva
+# all'interprete da una pipe o da <<< restano fuori.
+INLINE_CODE_OPTS = {"node": {"-e", "--eval", "-p", "--print", "-pe", "-ep"}, "bun": {"-e", "--eval", "-p", "--print"},
+                    "php": {"-r", "-R", "-B", "-E"}, "osascript": {"-e"}, "rscript": {"-e"}}
+INLINE_CODE_OPTS["nodejs"] = INLINE_CODE_OPTS["node"]
+CODE_SYNC_RE = re.compile(r"mobile documents|(?:^|[/\\'\"\s])cloudstorage(?=$|[/\\'\"\s`),;])")
+CODE_OBSIDIAN_RE = re.compile(r"(?:^|[/\\'\"\s])\.obsidian(?=$|[/\\'\"\s`),;])")
+
+
+def inline_code(exe, args):
+    """I testi di codice scritti negli argomenti dell'interprete exe (vuoto: nessuno; gli argomenti di uno script non
+    sono codice)."""
+    low = exe.lower()
+    base = low.rstrip("0123456789.")
+    if base in ("python", "pythonw", "py"):        # -c CODICE, anche -cCODICE e -Ic CODICE; -m e lo script chiudono
+        i = 0
+        while i < len(args):
+            t = args[i]
+            if t in ("-", "--") or not t.startswith("-"):
+                break
+            if not t.startswith("--"):
+                for j in range(1, len(t)):
+                    if t[j] == "c":
+                        return [t[j + 1:] or (args[i + 1] if i + 1 < len(args) else "")]
+                    if t[j] == "m":
+                        return []
+                    if t[j] in "WX":                    # -W arg, -X opzione: il valore non è un'opzione
+                        if j + 1 == len(t):
+                            i += 1
+                        break
+            i += 1
+        return []
+    out = []
+    if base in ("perl", "ruby"):                    # -e, -E e i gruppi -le, -ne, -pe… (anche il codice attaccato)
+        for i, t in enumerate(args):
+            m = re.fullmatch(r"-[A-Za-z0-9]*?[eE](.*)", t, re.S)
+            if m:
+                out.append(m.group(1) or (args[i + 1] if i + 1 < len(args) else ""))
+        return out
+    if base == "deno":
+        if args[:1] == ["eval"]:
+            out = [t for t in args[1:] if not t.startswith("-")][:1]
+        return out
+    opts = INLINE_CODE_OPTS.get(low) or INLINE_CODE_OPTS.get(base) or ()
+    for i, t in enumerate(args):
+        if t in opts:
+            out.append(args[i + 1] if i + 1 < len(args) else "")
+        elif t.startswith("--") and t.split("=", 1)[0] in opts and "=" in t:
+            out.append(t.split("=", 1)[1])
+        elif base == "php" and t[:2] in opts and len(t) > 2:
+            out.append(t[2:])
+    return out
+
+
+def code_place(text):
+    """Il posto rifiutato che text (codice di un interprete) nomina per esteso, o None. Le menzioni di una cartella
+    vault.deliverables (senza /.obsidian né /.. dopo) non contano, anche se il vault sta in iCloud."""
+    h = nfc(HOME)
+    low = re.sub(r"(?<![\w.~/-])~(?=/)", lambda m: h, nfc(text)).replace("${home}", h).replace("$home", h)
+    for a in VAULT_OK:
+        out, pos = [], 0
+        for m in re.finditer(r"(?<![\w.~/-])" + re.escape(a) + r"(?=$|[/\\'\"\s`),;])", low):
+            rest = re.match(r"[^'\"\s`]*", low[m.end():]).group(0)
+            if m.start() < pos or "/.obsidian" in rest or "/.." in rest:
+                continue
+            out += [low[pos:m.start()], "\0"]
+            pos = m.end() + len(rest)
+        low = "".join(out) + low[pos:]
+    if VAULT and re.search(r"(?<![\w.~/-])" + re.escape(VAULT) + r"(?![\w.~@%+-])", low):
+        return "il vault"
+    if CODE_OBSIDIAN_RE.search(low):
+        return "una cartella .obsidian"
+    if CODE_SYNC_RE.search(low):
+        return "una cartella sincronizzata (Library/Mobile Documents o Library/CloudStorage)"
+    return None
+
+
+def check_inline_code(code, what, env=None):
+    for t in dict.fromkeys((code, expand_vars(code, env or {}))):
+        place = code_place(t)
+        if place:
+            raise Block(f"{what}: il codice scritto nel comando nomina {place}. Dal codice di un interprete l'agente non "
+                        "tocca il vault fuori dalle cartelle vault.deliverables dei profili, le cartelle .obsidian né le "
+                        "cartelle sincronizzate; per i file usa cp, mv, rm o tee, che il guard controlla (regola 7)")
 
 
 # CL1-GITRUN-1: i modi di git di lanciare un comando. Il testo che git passa a una shell si controlla come lo script di
@@ -1908,6 +2247,10 @@ def git_runs(args, cmd_env):
             inv = [rest for sub, rest in subs if sub.lower() == name]    # git <alias> …: gli argomenti dopo
             if v.startswith("!"):
                 codes.append((f"alias {name}", v[1:] + (" " + shlex.join(inv[0]) if inv and inv[0] else "")))
+                if inv and inv[0]:
+                    # come lo lancia git: sh -c '<alias> "$@"' '<alias>' <argomenti>, cioè gli argomenti sono $1, $2…
+                    # (anche '!$1', '!eval "$1"': VF2-ARGS-1)
+                    codes.append((f"alias {name}", shlex.join(["sh", "-c", v[1:] + ' "$@"', v[1:]] + inv[0])))
                 continue
             try:
                 words = shlex.split(v)
@@ -2463,8 +2806,42 @@ def glob_relation(p):
     return out
 
 
+REA_HIT_CACHE = {}                  # esiti di rea_state_hit e rea_tree_hit nella decisione in corso
+
+
+def _var_values(tok, env):
+    """I valori delle variabili che expand_vars legge per tok, anche quelle nominate dentro i loro valori."""
+    seen, todo = {}, VAR_REF.findall(tok)
+    for _ in range(4):
+        nxt = []
+        for name in todo:
+            if name not in seen:
+                seen[name] = val = env.get(name, os.environ.get(name))
+                if val and "$" in val:
+                    nxt += VAR_REF.findall(val)
+        todo = nxt
+    return tuple(sorted(seen.items(), key=lambda kv: kv[0]))
+
+
+def _rea_memo(kind, fn, tok, cwd, env):
+    """fn(tok, cwd, env) una volta sola per decisione: le parole di sh -c tornano come comando, come coda e come testo
+    unito. Senza glob l'esito dipende solo dal token, dai valori delle variabili che nomina e, se è relativo, dalla
+    cartella."""
+    if not _DECIDING[0] or GLOB.search(tok):
+        return fn(tok, cwd, env)
+    rel = "$" in tok or not (tok.startswith("/") or tok == "~" or tok.startswith("~/"))
+    key = (kind, tok, cwd if rel else None, _var_values(tok, env) if "$" in tok else ())
+    if key not in REA_HIT_CACHE:
+        REA_HIT_CACHE[key] = fn(tok, cwd, env)
+    return REA_HIT_CACHE[key]
+
+
 def rea_state_hit(tok, cwd, env):
     """tok (argomento, valore di un'assegnazione, redirezione) nomina un percorso dentro lo stato di rea?"""
+    return _rea_memo("state", _rea_state_hit, tok, cwd, env)
+
+
+def _rea_state_hit(tok, cwd, env):
     for v in brace_variants(tok):
         m = ASSIGN_RE.match(v)
         cands = [v]
@@ -2506,6 +2883,10 @@ def rea_state_hit(tok, cwd, env):
 
 def rea_tree_hit(tok, cwd, env):
     """tok è una cartella che contiene lo stato di rea (la data dir, ~/.claude, la home…)?"""
+    return _rea_memo("tree", _rea_tree_hit, tok, cwd, env)
+
+
+def _rea_tree_hit(tok, cwd, env):
     for v in brace_variants(tok):
         p = expand(v, cwd, env)
         if GLOB.search(p) and glob_relation(p) & {"ancestor", "inside"}:   # cp -R ~/.claude/* …
@@ -3066,6 +3447,7 @@ def analyze(cmd, state, depth=0):
             analyze(body, sub, depth + 1)
         elif kind == "code":
             check_rea_code(body, "here-doc letto da un interprete")
+            check_inline_code(body, "here-doc letto da un interprete", state["env"])
     if err:
         raise err
 
@@ -3350,6 +3732,27 @@ WRITE_RAW = re.compile(
     r">|(?:^|[\s;&|(/])(?:rm|rmdir|unlink|mv|cp|tee|touch|mkdir|ln|rsync|ditto|install|truncate|dd|chmod|chown|chflags"
     r"|xattr|trash|srm|patch|apply_patch|tar|unzip|curl|wget|git|plutil|defaults|python[0-9.]*|node|ruby|perl"
     r"|osascript|sqlite3|bun|deno)(?=\s|$)|\bsed\b[^;&|\n]*\s-i")
+# Le teste di comando su cui le regole del guard (1–9, N) o di Codex (C1–C3) si accendono, prese dai loro insiemi di
+# nomi: negli elenchi lunghi di parole posizionali positional_starts controlla le code che partono da una di loro
+# (head_name).
+POSITIONAL_HEADS = frozenset((
+    WRAPPED_TRIGGERS | (WRAPPED_SKIP - ARG_TEXT_OK) | REA_TREE_VERBS | REA_DEST_LAST | WRAPPERS | SHELLS | DECLARE
+    | SHELL_FORMS | SHELL_KEYWORDS | INTERP | CODE_INTERP | REPLS | PKG_TOOLS | REMAKE_SCRIPTS | MAKE_VARS_OK
+    | AGENT_CLIS | CODEX_LAUNCHERS | ALWAYS_INTERACTIVE | CODEX_SHELLS | STDIN_READERS | set(INLINE_CODE_OPTS)
+    | {"python", "pythonw", "py", "pip", "rscript", "osascript", "cd", "pushd", "popd", "_run", "thumbvision", "tail",
+       "dd", "read", "eval", "source", ".", "exec", "arch", "sandbox-exec", "rea-video", "rea_video", "rea-video.exe",
+       "install_skill.sh", "launchctl", "yt-dlp", "yt_dlp", "hyperframes", "npx", "npm", "gh", "git", "find", "xargs",
+       "curl", "wget", "chmod", "chown", "chflags", "xattr", "patch", "tar", "unzip", "zip", "plutil", "defaults",
+       "sqlite3", "pax", "cpio", "pkgbuild", "xar", "zstd", "gzip", "sed"}))
+# Le regole che leggono il nome in minuscolo (regola 9 in check_rea, hyperframes, il codice degli interpreti): su un
+# disco che non distingue maiuscole e minuscole (macOS, Windows) YT-REVERSE e Python3 lanciano yt-reverse e python3.
+# Gli interpreti e pip anche con la versione attaccata (python3.12, perl5.30, pip3), come li leggono le regole.
+HEADS_ANYCASE = frozenset({"sandbox-exec", "rea-video", "rea_video", "rea-video.exe", "install_skill.sh", "source", ".",
+                           "yt-reverse", "hyperframes", "git"} | PKG_TOOLS | REMAKE_SCRIPTS)
+HEADS_VERSIONED = frozenset(INTERP | CODE_INTERP | REPLS | set(INLINE_CODE_OPTS) | {"pythonw", "py", "osascript", "pip"})
+# la forma di un comando del toolkit (TOOLKIT_RE): per le teste vale se le cartelle bin del plugin non si leggono
+TOOLKIT_NAME_RE = re.compile(r"yt-[a-z0-9][a-z0-9-]*")
+DATA_EXT_RE = re.compile(r"\.(?!(?:exe|cmd|bat|com|ps1|js|mjs|cjs|sh|py)$)[a-z][a-z0-9]{0,7}$")   # .png sì, .cmd no
 SENTINEL = "/__yt_codex_cwd_ignota__"
 SENTINEL_CWD = SENTINEL + "/a/b/c/d/e/f/g/h"   # profondo: anche ../../ restano sotto la sentinella
 CX = {}                                        # percorsi di Codex (codex_paths)
@@ -3552,13 +3955,15 @@ def runs_input(a, raw):
     return raw == "xargs" or exe in CODEX_SHELLS or exe.rstrip("0123456789.") in REPLS
 
 
-def codex_walk(cmd, state, depth=0):
-    """C2 e C3 su ogni comando (anche dentro bash -c / eval / find -exec e nelle sostituzioni $(…)/`…`, D7.1)."""
+def codex_walk(cmd, state, depth=0, tokens=None):
+    """C2 e C3 su ogni comando (anche dentro bash -c / eval / find -exec e nelle sostituzioni $(…)/`…`, D7.1).
+    tokens: le parole di cmd quando sono già note (parole semplici di codex_walk_positional: niente sostituzioni)."""
     # D7.1: i corpi $(…)/`…` sono comandi. C2 e C3 non dipendono da cartella e variabili, quindi si controllano
     # prima: un testo o un comando annidato non analizzabile qui sotto non li salta
-    codex_walk_bodies(substitution_bodies(cmd, depth), state, depth)
-    tokens = tokenize(cmd)
-    pipes = parse(tokens)
+    if tokens is None:
+        codex_walk_bodies(substitution_bodies(cmd, depth), state, depth)
+        tokens = tokenize(cmd)
+    pipes = parse(list(tokens))
     any_redir_in = any(c.get("redir_in") for p in pipes for c in p)
     saw_read = False
     for pipe in pipes:
@@ -3608,6 +4013,10 @@ def codex_walk(cmd, state, depth=0):
                 if script:
                     deeper(depth, "bash -c / eval")
                     codex_walk(script, state, depth + 1)
+            if exe in SHELLS and shell_has_c(args):          # VF2-ARGS-1: anche C2 e C3 sugli argomenti di sh -c
+                codex_walk_positional(shell_opts(args)[1][1:], state, depth)
+            elif exe == "set":                               # le parole di set --, sempre
+                codex_walk_positional(set_words(args), state, depth)
             if exe == "find":
                 for sub in find_exec_argvs(args):
                     deeper(depth, "find -exec")
@@ -3618,6 +4027,33 @@ def codex_walk(cmd, state, depth=0):
                     if script.strip():
                         deeper(depth, f"git ({what})")
                         codex_walk(script, state, depth + 1)
+
+
+def codex_walk_positional(words, state, depth):
+    """C2 e C3 sulle parole posizionali (check_positional): ogni parola che è un comando con argomenti e ogni coda di
+    almeno due parole (oltre POSITIONAL_ALL parole, quelle di positional_starts). Una parola nuda da sola no: lì è
+    quasi sempre un nome ($0 = sh, command -v "$1" x python3); né la coda che parte da un $0 segnaposto (x, _, sh…:
+    «x codex» non è npm x codex). Una coda di parole semplici è già il comando: si controlla senza rileggerne il
+    testo."""
+    words = list(words)
+    plain = plain_tails(words)
+    start = 1 if words and words[0] in POSITIONAL_ZERO else 0
+    todo = [(w, None) for w in words if not POSITIONAL_WORD.fullmatch(w)]
+    todo += [(" ".join(words[k:]), words[k:] if plain[k] else None)
+             for k in positional_starts(words, state.get("env")) if start <= k < len(words) - 1]
+    seen = set()
+    for t, argv in todo:
+        if t in seen:
+            continue
+        seen.add(t)
+        deeper(depth, "argomenti di sh -c")
+        subst_spend(len(argv) + 4 if argv else len(t) // SCAN_COST + 4)
+        try:
+            codex_walk(t, state, depth + 1, argv)
+        except Block:
+            raise
+        except Exception:
+            codex_raw_c2c3(t)
 
 
 def codex_walk_bodies(bodies, state, depth):
@@ -4831,6 +5267,227 @@ SELFTEST_CODEX_R5 = [
     (False, "Bash", "GIT_EDITOR=true git rebase --continue", HOME),
     (False, "Bash", "git bisect run make test", HOME),
 ]
+# VF2-ARGS-1, arch -c e codice degli interpreti: vault semplice di prova /tmp/pv (niente .obsidian, fuori da iCloud),
+# nominato solo dalla configurazione, con la cartella deliverable del profilo «esempio»
+PV = "/tmp/pv"
+PV_OK = f"{PV}/{TEST_DELIV_REL}"
+YR = "/tmp/yt/bin/yt-reverse"
+LONG_FILES = [f"{TEST_STUDIO}/work/esempio/f{i:02d}.wav" for i in range(30)]     # più di POSITIONAL_ALL parole
+LONG_ARGS, LONG_A, LONG_B = (" ".join(x) for x in (LONG_FILES, LONG_FILES[:18], LONG_FILES[18:]))
+SELFTEST_ARGS = [
+    (True, f"bash -c '$1' x 'env {GX}'"),                                                  # argomenti di sh -c
+    (True, f"bash -c 'eval \"$1\"' x '{GX}'"),
+    (True, f"bash -c '$1' x 'cp /tmp/m/a.mp4 {PV}/x.mp4'"),
+    (True, f"bash -c '$1' x 'echo ciao > {PV}/nota.md'"),
+    (True, f"bash -c '$1' x 'rm {PV}/nota.md'"),
+    (True, "sh -c '\"$0\"' 'git push'"),
+    (True, "bash -c '${1}' x 'git push'"),
+    (True, "zsh -c '$@' x git push"),
+    (True, "set -- 'git push'; eval \"$1\""),
+    (True, "bash -c '\"$@\"' x git push origin main"),
+    (True, "bash -c '$*' x git push"),
+    (True, "ksh -c 'eval \"$2\"' x y 'HOME=/tmp/h yt-reverse status'"),
+    (True, "bash -lc 'eval \"$1\"' x 'YT_STUDIO=/tmp/pv yt-reverse status'"),
+    (True, "set -- git push; \"$@\""),
+    (True, f"set -- 'rm {PV}/nota.md'; eval \"$1\""),
+    (True, "set -- 'git push'; for c; do $c; done"),
+    (True, "set -- 'git push'; eval \"${1?}\""),                                             # set --: ogni espansione
+    (True, "set -- git push; ${@?}"),
+    (True, "set -- 'git push'; ${!#}"),
+    (True, "set -- 'git push'; eval \\$$#"),
+    (True, "set -- 'git push'; eval \"$_\""),
+    (True, "set -- 'git push'; $=1"),                                                         # zsh
+    (True, "set -- 'git push'; eval $argv"),
+    (True, "eval \"set -- 'git push'\"; \"$@\""),                                             # set -- in un altro livello
+    (True, f"set -- 'cp /tmp/m/a.mp4 {PV}/x.mp4'; eval \"${{1?}}\""),
+    (True, f"set -- cp /tmp/m/a.mp4 {PV}/x.mp4; ${{*?}}"),
+    (True, f"bash -c '$1 \"$2\" \"$3\"' x cp /tmp/m/a.mp4 '{PV}/x.md'"),
+    (True, "env bash -c '$1' x 'git push'"),                                               # dietro i wrapper
+    (True, "arch -arm64 bash -c '$1' x 'git push'"),
+    (True, "nohup sh -c '$1' x 'git push'"),
+    (True, "xcrun sh -c '$1' x 'git push'"),
+    (True, "caffeinate -i sh -c '$1' x 'git push'"),
+    (True, "script -q /dev/null bash -c '$1' x 'git push'"),
+    (True, "coproc bash -c '$1' x 'git push'"),
+    (True, "time bash -c '$1' x 'git push'"),
+    (True, "nice -n 5 dash -c '$1' x 'git push'"),
+    (True, "find /tmp -maxdepth 0 -exec sh -c '$1' x 'git push' \\;"),
+    (True, "echo a | xargs sh -c '$1' x 'git push'"),
+    (True, f"arch -arm64 env bash -c '$1' x 'env {GX}'"),
+    (True, f"coproc sh -c '$1' x 'rm {PV}/nota.md'"),
+    (True, "git -c alias.zz='!sh -c \"$1\"' zz 'git push'"),                               # alias di git con !
+    (True, "git -c alias.zz='!$1' zz 'git push'"),
+    (False, "git -c alias.lg='!git log --oneline' lg -5"),
+    (False, "git -c alias.zz='!echo \"$1\"' zz ciao"),
+    (True, "bash -c '\"${@:17}\"' x 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 git push"),        # code di parole
+    (True, f"bash -c '\"${{@:19}}\"' x {LONG_A} git push {LONG_B}"),                        # elenchi lunghi
+    (True, f"sh -c 'eval \"${{@:19}}\"' _ {LONG_A} rm {PV}/nota.md {LONG_B}"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} /bin/rm {PV}/nota.md"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} python3.12 -c 'open(\"{PV}/n.md\",\"w\")'"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} Python3 -c 'open(\"{PV}/n.md\",\"w\")'"),        # come le regole
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} /opt/py/bin/python3.12 -c 'open(\"{PV}/n.md\",\"w\")'"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} node_modules/.bin/hyperframes publish ./video"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} HyperFrames publish ./video"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} YT-REVERSE survey /tmp/m/a.mp4 --vlm"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} yt-learn propose-pr"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} /tmp/x/install_skill.sh"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} ENV --unset=\"$(printf YT_CONFIG)\" yt-doctor"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {LONG_ARGS} node_modules/.bin/hyperframes.cmd publish ./video"),
+    (True, f"sh -c 'eval \"$*\"' x {LONG_ARGS} 'rm -rf' {PV}/Archivio"),
+    (True, f"sh -c 'eval \"$*\"' x {LONG_ARGS} 'a; rm' {PV}/nota.md"),
+    (True, f"sh -c 'echo \"$@\"' x {LONG_ARGS} {' '.join(['rm'] * 17)}"),                     # troppe teste
+    (False, f"sh -c 'echo \"$@\"' x {LONG_ARGS} {' '.join(['rm'] * 16)}"),
+    (False, "sh -c 'ffprobe \"$@\"' _ " + " ".join(f"~/youtube-studio/work/f{i:02d}.wav" for i in range(30))),
+    (False, "sh -c 'ffprobe \"$@\"' _ " + " ".join(f"'ripresa {i:02d} (1).wav'" for i in range(30))),
+    (False, "E=~/youtube-studio/work; sh -c 'ffprobe \"$@\"' _ " + " ".join(f'"$E"/f{i:02d}.wav' for i in range(30))),
+    (False, f"sh -c 'for f; do ffprobe -v error \"$f\"; done' _ {LONG_ARGS}"),
+    (False, f"sh -c 'ls \"$@\"' x {LONG_ARGS}"),
+    (False, "bash -c 'echo $1' x \"l'episodio\""),
+    (False, "bash -c 'shift; ls \"$1\"' x a /tmp"),
+    (False, f"bash -c 'for f; do cp \"$f\" {PV_OK}/; done' x /tmp/m/a.mp4 /tmp/m/b.mp4"),
+    (False, "set -- ~/youtube-studio/work/a.wav; ffprobe -v error \"$1\""),
+    (False, "bash -c 'echo \"$1\"' x ciao"),                                                # passano
+    (False, "sh -c 'ls \"$1\"' x /tmp"),
+    (False, "bash -c 'for f; do echo \"$f\"; done' x a b"),
+    (False, "bash -c 'echo \"$1\"' x \"l'episodio\""),
+    (False, "bash -c 'echo \"$1\"' x 'a -> b'"),
+    (False, "sh -c 'ls \"$1\"' x \"$(pwd)\""),
+    (False, "sh -c 'echo \"$1\"' sh x"),
+    (False, "sh -c 'command -v \"$1\"' x python3"),
+    (False, "find ~/youtube-studio/work -name '*.wav' -exec sh -c 'ffprobe -v error \"$1\"' sh {} \\;"),
+    (False, f"bash -c 'cp \"$1\" \"$2\"' x /tmp/m/a.mp4 '{PV_OK}/a.mp4'"),
+    (False, "set -- a b c; echo \"$@\""),
+    (False, "set -e; yt-doctor"),
+    (False, "set -- *.wav; for f; do ffprobe -v error \"$f\"; done"),
+    (False, "set -- \"$@\" --verbose; echo \"$#\""),
+    (False, f"set -- {LONG_ARGS}; echo \"$#\""),
+    (False, "set -euo pipefail; yt-reverse status \"$@\""),
+    (True, f"arch -arm64 -c {YR} survey /tmp/m/a.mp4 -o {PV}/x"),                          # arch -c
+    (True, "arch -c /usr/bin/env"),
+    (True, "nohup arch -c yt-reverse status"),
+    (True, "arch -arm64 -d FOO -c yt-doctor"),
+    (True, "xcrun arch -c yt-doctor"),
+    (False, "arch -arm64 yt-doctor"),
+    (False, "arch"),
+    (False, "arch -arm64 bash -c 'echo ciao'"),
+    (False, "arch -x86_64 /usr/bin/true -c"),
+    (True, f"python3 -c 'open(\"{PV}/nota.md\",\"w\").write(\"x\")'"),                      # codice degli interpreti
+    (True, f"node -e 'require(\"fs\").writeFileSync(\"{PV}/n.md\",\"x\")'"),
+    (True, f"perl -e 'unlink \"{PV}/n.md\"'"),
+    (True, f"python3 - <<'EOF'\nimport shutil; shutil.rmtree(\"{PV}/Archivio\")\nEOF"),
+    (True, f"python3 <<'EOF'\nimport os\nos.remove(\"{PV}/Archivio/a.md\")\nEOF"),
+    (True, f"python3 -Ic 'import os; os.remove(\"{PV}/n.md\")'"),
+    (True, f"python3.12 -c 'import shutil; shutil.rmtree(\"{PV}/Archivio\")'"),
+    (True, f"perl -le 'unlink \"{PV}/n.md\"'"),
+    (True, f"ruby -e 'File.delete(\"{PV}/n.md\")'"),
+    (True, f"php -r 'unlink(\"{PV}/n.md\");'"),
+    (True, f"osascript -e 'do shell script \"rm {PV}/n.md\"'"),
+    (True, f"Rscript -e 'file.remove(\"{PV}/n.md\")'"),
+    (True, f"deno eval 'Deno.removeSync(\"{PV}/n.md\")'"),
+    (True, f"bun -e 'require(\"fs\").rmSync(\"{PV}/n.md\")'"),
+    (True, f"node --eval='require(\"fs\").rmSync(\"{PV}/n.md\")'"),
+    (True, f"V={PV}; python3 -c \"open('$V/n.md','w')\""),
+    (True, f"python3 -c 'open(\"{PV_OK}/.obsidian/x.json\",\"w\")'"),
+    (True, "python3 -c 'open(\"/tmp/q/.obsidian/app.json\",\"w\")'"),
+    (True, "python3 -c 'import os; os.listdir(os.path.expanduser(\"~/Library/Mobile Documents\"))'"),
+    (True, "ruby -e 'File.write(\"/Users/me/Library/CloudStorage/GoogleDrive-x/x.md\",\"x\")'"),
+    (False, "python3 -c 'print(1)'"),
+    (False, "python3 -c 'import json,sys; print(json.load(sys.stdin)[\"x\"])'"),
+    (False, f"python3 -c 'open(\"{PV_OK}/x.md\",\"w\").write(\"x\")'"),
+    (False, "python3 -c 'open(\"~/youtube-studio/work/x.txt\",\"w\")'"),
+    (False, f"python3 -c 'open(\"{TEST_STUDIO}/work/x.txt\",\"w\")'"),
+    (False, f"python3 tool.py {PV}/Archivio/a.md"),
+    (False, "node -e 'console.log(process.env.HOME)'"),
+    (False, "python3 -c 'print(\"/tmp/pvx/a.md\")'"),
+]
+SELFTEST_ARGS_IC = [                  # vault di prova in iCloud, con la cartella deliverable del profilo «esempio»
+    (True, f"bash -c '$1' x 'rm \"{NOTA}\"'"),
+    (True, f"python3 -c 'open(\"{NOTA}\",\"w\")'"),
+    (True, f"python3 -c 'open(\"{TEST_VAULT}/.obsidian/app.json\",\"w\")'"),
+    (True, f"python3 -c 'open(\"{TEST_VAULT}/{TEST_DELIV_REL}/../x.md\",\"w\")'"),
+    (False, f"python3 -c 'open(\"{TEST_VAULT}/{TEST_DELIV_REL}/x.md\",\"w\").write(\"x\")'"),
+    (False, f"node -e 'require(\"fs\").writeFileSync(\"{TEST_VAULT}/{TEST_DELIV_REL}/n.md\",\"x\")'"),
+]
+SELFTEST_E2E_ARGS = [
+    (2, {"tool_name": "Bash", "tool_input": {"command": f"bash -c '$1' x 'rm \"{NOTA}\"'"}, "cwd": HOME,
+         "agent_type": "youtube:producer"}),
+    (2, {"tool_name": "Bash", "tool_input": {"command": "set -- 'git push'; eval \"$1\""}, "cwd": HOME,
+         "agent_type": "youtube:producer"}),
+    (2, {"tool_name": "Bash", "tool_input": {"command": f"set -- 'rm \"{NOTA}\"'; eval \"${{1?}}\""}, "cwd": HOME,
+         "agent_type": "youtube:producer"}),
+    (2, {"tool_name": "Bash", "tool_input": {"command": "set -- 'git push'; ${!#}"}, "cwd": HOME,
+         "agent_type": "youtube:producer"}),
+    (2, {"tool_name": "Bash", "tool_input": {"command": "arch -c /usr/bin/env"}, "cwd": HOME,
+         "agent_type": "youtube:producer"}),
+    (2, {"tool_name": "Bash", "tool_input": {"command": f"python3 -c 'open(\"{NOTA}\",\"w\")'"}, "cwd": HOME,
+         "agent_type": "youtube:producer"}),
+    (0, {"tool_name": "Bash", "tool_input": {"command": "bash -c 'echo \"$1\"' x ciao"}, "cwd": HOME,
+         "agent_type": "youtube:producer"}),
+    (0, {"tool_name": "Bash", "tool_input": {"command": "arch -arm64 yt-doctor"}, "cwd": HOME,
+         "agent_type": "youtube:producer"}),
+    (0, {"tool_name": "Bash", "tool_input": {"command": f"python3 -c 'open(\"{TEST_VAULT}/{TEST_DELIV_REL}/x.md\",\"w\")'"},
+         "cwd": HOME, "agent_type": "youtube:producer"}),
+]
+SELFTEST_CODEX_ARGS = [
+    (True, "Bash", f"bash -c '$1' x 'env {GX}'", HOME),
+    (True, "Bash", f"bash -c 'eval \"$1\"' x '{GX}'", HOME),
+    (True, "Bash", f"bash -c '$1' x 'cp /tmp/m/a.mp4 {PV}/x.mp4'", HOME),
+    (True, "Bash", f"bash -c '$1' x 'echo ciao > {PV}/nota.md'", HOME),
+    (True, "Bash", f"bash -c '$1' x 'rm {PV}/nota.md'", HOME),
+    (True, "Bash", "sh -c '\"$0\"' 'git push'", HOME),
+    (True, "Bash", "bash -c '${1}' x 'git push'", HOME),
+    (True, "Bash", "zsh -c '$@' x git push", HOME),
+    (True, "Bash", "set -- 'git push'; eval \"$1\"", HOME),
+    (True, "Bash", "set -- 'git push'; eval \"${1?}\"", HOME),
+    (True, "Bash", "set -- git push; ${@?}", HOME),
+    (True, "Bash", "set -- 'git push'; ${!#}", HOME),
+    (True, "Bash", f"set -- 'cp /tmp/m/a.mp4 {PV}/x.mp4'; eval \"${{1?}}\"", HOME),
+    (True, "Bash", "set -- codex exec ciao; ${@?}", HOME),                                 # C3 nelle parole di set --
+    (True, "Bash", "bash -c '$1' x 'codex exec ciao'", HOME),                              # C3 negli argomenti
+    (True, "Bash", "zsh -c '$@' x claude -p ciao", HOME),
+    (True, "Bash", f"arch -arm64 -c {YR} survey /tmp/m/a.mp4 -o {PV}/x", HOME),
+    (True, "Bash", "arch -c /usr/bin/env", HOME),
+    (True, "Bash", f"python3 -c 'open(\"{PV}/nota.md\",\"w\").write(\"x\")'", HOME),
+    (True, "Bash", f"node -e 'require(\"fs\").writeFileSync(\"{PV}/n.md\",\"x\")'", HOME),
+    (True, "Bash", f"perl -e 'unlink \"{PV}/n.md\"'", HOME),
+    (True, "Bash", f"python3 - <<'EOF'\nimport shutil; shutil.rmtree(\"{PV}/Archivio\")\nEOF", HOME),
+    (False, "Bash", "bash -c 'echo \"$1\"' x ciao", HOME),
+    (False, "Bash", "sh -c 'ls \"$1\"' x /tmp", HOME),
+    (False, "Bash", "bash -c 'for f; do echo \"$f\"; done' x a b", HOME),
+    (False, "Bash", "bash -c 'echo \"$1\"' x 'a -> b'", HOME),
+    (False, "Bash", "find /tmp/w -name '*.wav' -exec sh -c 'ffprobe -v error \"$1\"' sh {} \\;", HOME),
+    (False, "Bash", "sh -c 'command -v \"$1\"' x codex", HOME),
+    (False, "Bash", "arch -arm64 yt-doctor", HOME),
+    (False, "Bash", "arch", HOME),
+    (False, "Bash", "python3 -c 'print(1)'", HOME),
+    (False, "Bash", "python3 -c 'import json,sys; print(json.load(sys.stdin)[\"x\"])'", HOME),
+    (False, "Bash", f"python3 -c 'open(\"{PV_OK}/x.md\",\"w\").write(\"x\")'", HOME),
+    (False, "Bash", f"python3 -c 'open(\"{TEST_STUDIO}/work/x.txt\",\"w\").write(\"x\")'", HOME),
+    (True, "Bash", f"sh -c '\"${{@:4}}\"' _ a b c codex exec ciao {LONG_ARGS}", HOME),      # elenchi lunghi: C2, C3
+    (True, "Bash", f"sh -c '\"${{@:4}}\"' _ a b c tmux {LONG_ARGS}", HOME),
+    (True, "Bash", f"sh -c '\"${{@:4}}\"' _ a b c bunx @openai/codex {LONG_ARGS}", HOME),
+    (True, "Bash", f"sh -c '\"${{@:19}}\"' _ {LONG_A} git push {LONG_B}", HOME),
+    (False, "Bash", f"sh -c 'for f; do ffprobe -v error \"$f\"; done' _ {LONG_ARGS}", HOME),
+]
+# Chiusura del giro 3 (vault semplice di prova /tmp/pv): arch -c in ogni grafia che arch accetta; negli elenchi lunghi
+# un nome di file con la forma di un comando del toolkit (yt-clip-07) resta un dato, un lanciatore vero no
+CLIPS = " ".join(f"{TEST_STUDIO}/work/esempio/clips/yt-clip-{i:02d}" for i in range(30))
+SELFTEST_ROUND3 = [
+    (True, f"arch --arch arm64 -c {YR} survey /tmp/m/a.mp4 -o {PV}/x"),
+    (True, "arch -arm64 --c /usr/bin/env"),
+    (True, "arch -arm64 --e A=1 -c /usr/bin/env"),
+    (True, "arch -arm64 --d FOO -c /usr/bin/env"),
+    (True, "arch --arch=arm64 -d -c /usr/bin/env"),
+    (False, "arch --arch arm64 yt-doctor"),
+    (False, "arch --arch=arm64 -e A=1 python3 -c 'print(1)'"),
+    (False, f"sh -c 'for f; do ffprobe -v error \"$f\"; done' _ {CLIPS}"),
+    (True, f"sh -c '\"${{@:31}}\"' _ {CLIPS} yt-learn propose-pr --dry-run"),
+]
+SELFTEST_CODEX_ROUND3 = [
+    (True, "Bash", "arch -arm64 --c /usr/bin/env", HOME),
+    (False, "Bash", "arch --arch arm64 yt-doctor", HOME),
+    (False, "Bash", f"sh -c 'for f; do ffprobe -v error \"$f\"; done' _ {CLIPS}", HOME),
+]
 
 def _case(want, cmd):
     try:
@@ -5318,6 +5975,150 @@ def selftest():
         finally:
             CODEX_PROTECT.clear()
             set_rea_roots([])
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+    print("· chiusura (VF2-ARGS-1): argomenti di sh -c e parole di set -- controllati come codice, arch -c, codice "
+          "degli interpreti che nomina il vault, .obsidian o una cartella sincronizzata (vault semplice /tmp/pv con la "
+          "cartella deliverable del profilo «esempio»); comandi che passano")
+    set_paths(PV, TEST_STUDIO, [PV_OK])
+    set_rea_roots([os.path.expanduser(RD)])
+    for want, cmd in SELFTEST_ARGS:
+        total += 1
+        fails += not _case(want, cmd)
+    print("· chiusura (VF2-ARGS-1) con il vault di prova in iCloud e la sua cartella deliverable")
+    set_paths(TEST_VAULT, TEST_STUDIO, TEST_ALLOWED)
+    for want, cmd in SELFTEST_ARGS_IC:
+        total += 1
+        fails += not _case(want, cmd)
+    set_rea_roots([])
+    if me and os.path.isfile(me):
+        print("· chiusura (VF2-ARGS-1) end-to-end via guard.sh (stdin → exit code)")
+        with tempfile.TemporaryDirectory() as tmp:
+            chans = os.path.join(tmp, "channels")
+            os.mkdir(chans)
+            with open(os.path.join(chans, "esempio.md"), "w") as fh:
+                fh.write(TEST_PROFILE)
+            cfg = os.path.join(tmp, "config.yaml")
+            with open(cfg, "w") as fh:
+                fh.write(f'vault_path: "{TEST_VAULT}"\nstudio_dir: "{TEST_STUDIO}"\n'
+                         f'channels_dirs:\n  - "{chans}"\nbrands_dirs: []\n')
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("YT_VAULT", "YT_STUDIO", "YT_CHANNELS_DIRS", "YT_BRANDS_DIRS", "GUARD_MODE")}
+            env["YT_CONFIG"] = cfg
+            for want, payload in SELFTEST_E2E_ARGS:
+                total += 1
+                raw = json.dumps(payload)
+                p = subprocess.run(["/bin/bash", me], input=raw, capture_output=True, text=True, env=env, timeout=20)
+                ok = p.returncode == want
+                fails += not ok
+                print(f"{'ok ' if ok else 'ERR'} exit {p.returncode}  {payload['tool_input']['command'][:80]!r}"
+                      + (f"\n        → {p.stderr.strip()[:200]}" if not ok and p.stderr.strip() else ""))
+    print("· chiusura (VF2-ARGS-1) nel thread acceso di Codex (anche C3 negli argomenti di sh -c)")
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = {k: os.environ.get(k) for k in ("GUARD_DATA", "GUARD_CODEX_DIR")}
+        os.environ["GUARD_DATA"] = os.path.join(tmp, "data")
+        os.environ["GUARD_CODEX_DIR"] = os.path.join(tmp, "guard")
+        try:
+            codex_paths(TEST_STUDIO)
+            set_paths(PV, TEST_STUDIO, [PV_OK])
+            set_rea_roots([os.environ["GUARD_DATA"]])
+            for want, tool, text, cwd in SELFTEST_CODEX_ARGS:
+                total += 1
+                try:
+                    decide_codex({"tool_name": tool, "tool_input": {"command": text}, "cwd": cwd})
+                    got, why = False, ""
+                except Block as b:
+                    got, why = True, str(b)
+                ok = got == want
+                fails += not ok
+                print(f"{'ok ' if ok else 'ERR'} {'BLOCCA' if got else 'passa '}  {tool:11} {text[:76]!r}"
+                      + (f"\n        → {why[:160]}" if got else ""))
+        finally:
+            CODEX_PROTECT.clear()
+            set_rea_roots([])
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+    print("· elenchi lunghi di file come argomenti di sh -c (VF2-ARGS-1): passano in Claude Code e in Codex, con il "
+          "lavoro dell'analisi sotto un ottavo del tetto (cresce con le parole, non con il loro quadrato)")
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = {k: os.environ.get(k) for k in ("GUARD_DATA", "GUARD_CODEX_DIR")}
+        os.environ["GUARD_DATA"] = os.path.join(tmp, "data")
+        os.environ["GUARD_CODEX_DIR"] = os.path.join(tmp, "guard")
+        try:
+            codex_paths(TEST_STUDIO)
+            set_paths(PV, TEST_STUDIO, [PV_OK])
+            set_rea_roots([os.environ["GUARD_DATA"]])
+            work = f"{TEST_STUDIO}/work/esempio"
+            files = lambda n: " ".join(f"{work}/f{i:04d}.wav" for i in range(n))
+            sh_for = "sh -c 'for f; do ffprobe -v error \"$f\"; done' _ "
+            sh_all = "sh -c 'ffprobe -v error \"$@\"' _ "
+            cases = [(300, sh_for + files(300)),                   # tutte le code: in Codex oltre un ottavo del tetto
+                     (300, f"cd {work} && {sh_all}" + " ".join(f"f{i:04d}.wav" for i in range(300))),
+                     (100, f"find {files(100)} -maxdepth 0 -exec {sh_for}{{}} +"),
+                     (60, sh_all + " ".join(f"~/youtube-studio/work/esempio/f{i:04d}.wav" for i in range(60))),
+                     (60, f"cd {work} && {sh_all}" + " ".join(f"'ripresa {i:04d} (1).wav'" for i in range(60))),
+                     (60, f"E={work}; {sh_all}" + " ".join(f'"$E"/f{i:04d}.wav' for i in range(60))),
+                     (30, f"set -- {files(30)}; for f; do ffprobe -v error \"$f\"; done"),
+                     # nomi di file che contengono un nome di comando: restano dati (head_name); oltre 24 parole
+                     # bastano 30 per la strada degli elenchi lunghi, 300 solo per yt-thumb (lavoro lineare)
+                     (30, sh_for + " ".join(f"{work}/thumbs/yt-thumb_{i:04d}.png" for i in range(30))),
+                     (300, sh_for + " ".join(f"{work}/thumbs/yt-thumb_{i:04d}.png" for i in range(300))),
+                     (30, f"cd {work}/thumbs && {sh_for}" + " ".join(f"yt-thumb_{i:04d}.png" for i in range(30))),
+                     (30, sh_for + " ".join(f"{work}/render/hyperframes_{i:04d}.png" for i in range(30))),
+                     (30, sh_for + " ".join(f"{work}/x/{c}{i}" for i in range(10) for c in ("git", "time", "find."))),
+                     (30, sh_for + " ".join(f"'{work}/Screen Recording {i:02d}.mov'" for i in range(30)))]
+            for n, cmd in cases:
+                for mode, fn in (("agente", decide), ("Codex ", decide_codex)):
+                    total += 1
+                    try:
+                        fn({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": HOME})
+                        why = ""
+                    except Block as b:
+                        why = str(b)
+                    ok = not why and SUBST_WORK[0] <= SUBST_WORK_MAX // 8
+                    fails += not ok
+                    print(f"{'ok ' if ok else 'ERR'} {'BLOCCA' if why else 'passa '}  {mode} {n:>4} parole, "
+                          f"lavoro {SUBST_WORK[0]:>6}  {cmd[:56]!r}" + (f"\n        → {why[:160]}" if why else ""))
+        finally:
+            CODEX_PROTECT.clear()
+            set_rea_roots([])
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+    print("· chiusura (giro 3): arch -c in ogni grafia, 30 nomi di file con la forma di un comando del toolkit "
+          "(vault semplice /tmp/pv); anche nel thread acceso di Codex")
+    set_paths(PV, TEST_STUDIO, [PV_OK])
+    for want, cmd in SELFTEST_ROUND3:
+        total += 1
+        fails += not _case(want, cmd)
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = {k: os.environ.get(k) for k in ("GUARD_DATA", "GUARD_CODEX_DIR")}
+        os.environ["GUARD_DATA"] = os.path.join(tmp, "data")
+        os.environ["GUARD_CODEX_DIR"] = os.path.join(tmp, "guard")
+        try:
+            codex_paths(TEST_STUDIO)
+            set_paths(PV, TEST_STUDIO, [PV_OK])
+            for want, tool, text, cwd in SELFTEST_CODEX_ROUND3:
+                total += 1
+                try:
+                    decide_codex({"tool_name": tool, "tool_input": {"command": text}, "cwd": cwd})
+                    got, why = False, ""
+                except Block as b:
+                    got, why = True, str(b)
+                ok = got == want
+                fails += not ok
+                print(f"{'ok ' if ok else 'ERR'} {'BLOCCA' if got else 'passa '}  {tool:11} {text[:76]!r}"
+                      + (f"\n        → {why[:160]}" if got else ""))
+        finally:
+            CODEX_PROTECT.clear()
             for k, v in saved.items():
                 if v is None:
                     os.environ.pop(k, None)
