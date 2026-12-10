@@ -8,6 +8,8 @@ Uso:
 Livelli: must (senza, la pipeline base non gira: exit 1), should (grafica, thumbnail,
 diarizzazione, plugin, segreti), optional (comodità). Stati: ok · warn (presente ma
 versione diversa o degradato) · fail (manca o rotto).
+rea-video (yt-reverse, install.sh --with-reverse) è optional: non installato = warn; installato ma rotto (pin, modelli,
+cv2, .env accanto al pacchetto) = fail anche se facoltativo: yt-reverse non partirebbe o girerebbe fuori dai pin.
 guard.sh è must: l'hook PreToolUse del plugin (hooks/hooks.json, attivo solo per l'agente
 youtube:producer) è fail-closed, quindi se manca, non è eseguibile, il suo --selftest fallisce o la
 sonda via stdin non blocca/consente come atteso, l'agente non può usare Bash (exit 1).
@@ -62,7 +64,7 @@ PY_MODULES = ["numpy", "scipy", "librosa", "soundfile", "matplotlib", "PIL", "re
 COMMANDS = ["doctor", "new", "ingest", "transcribe", "speakers", "pack", "frames", "timeline-view",
             "edl-render", "loudnorm", "captions", "chapters", "clips", "remotion", "thumb-render", "thumb-qa",
             "export-nle", "collect", "outliers", "research", "auth", "reporting-setup", "db",
-            "glossary", "postcorrect", "portrait", "config", "learn", "thumb-learn"]
+            "glossary", "postcorrect", "portrait", "config", "learn", "thumb-learn", "reverse"]
 PLUGINS_CACHE = ytcore.HOME / ".claude" / "plugins" / "cache"
 PLUGINS_JSON = ytcore.HOME / ".claude" / "plugins" / "installed_plugins.json"
 SETTINGS_JSON = ytcore.HOME / ".claude" / "settings.json"
@@ -333,6 +335,27 @@ def check_mediapipe() -> dict:
     note = "" if st["version"] == expressions.MP_VERSION else f" (atteso {expressions.MP_VERSION})"
     return R(name, "optional", "ok" if not note else "warn",
              f"mediapipe {st['version']}{note} · {Path(st['model']).name} SHA256 ok · {st['model']}", version=st["version"])
+
+
+def check_reverse() -> dict:
+    """rea-video per yt-reverse (facoltativo, install.sh --with-reverse): venv <data>/venv-rea, pin di
+    setup/rea-pins.json, modelli con SHA256, cv2 < 5 senza opencv-python, rapidocr, nessun .env accanto al pacchetto.
+    Non installato = warn; installato ma rotto = fail (resta fail anche se facoltativo: yt-reverse non partirebbe o
+    girerebbe fuori dai pin)."""
+    name = "rea-video (yt-reverse)"
+    try:
+        import reverse  # noqa: PLC0415
+        st = reverse.rea_status(deep=True)
+    except Exception as exc:  # noqa: BLE001
+        return R(name, "optional", "fail", f"stato illeggibile: {exc}", keep_fail=True)
+    if not st["installed"]:
+        return R(name, "optional", "warn", st.get("hint") or f"non installato: {reverse.INSTALL_HINT}")
+    if st["problems"]:
+        return R(name, "optional", "fail", "; ".join(st["problems"]) + f" → {reverse.INSTALL_HINT}", keep_fail=True)
+    vc = st.get("venv_check") or {}
+    return R(name, "optional", "ok", f"rea-video {vc.get('rea-video')} @ {st['rea_commit'][:7]} · cv2 {vc.get('cv2')} · "
+             f"onnxruntime {vc.get('onnxruntime')} · {len(st['models'])} modelli SHA256 ok · {st['venv']}",
+             version=vc.get("rea-video"))
 
 
 def _font_path(name: str, bd: Path | None) -> Path | None:
@@ -795,7 +818,8 @@ def run_checks(channel: str | None) -> list[dict]:
                              EXPECT["hyperframes_sha"]),
         lambda: check_plugin("plugin watch", "watch@claude-video", PLUGINS_CACHE / "claude-video" / "watch",
                              EXPECT["watch"]),
-        check_senko, check_thumbvision, check_rembg, check_mediapipe, check_brands, check_secrets, check_misc,
+        check_senko, check_reverse, check_thumbvision, check_rembg, check_mediapipe, check_brands, check_secrets,
+        check_misc,
     ]
     if codex_host():  # HyperFrames e /watch (le due voci prima di check_senko) sono plugin di Claude Code
         global CODEX_GUARD_AT_START
@@ -812,8 +836,8 @@ def run_checks(channel: str | None) -> list[dict]:
     flat: list[dict] = []
     for r in results:
         flat.extend(r if isinstance(r, list) else [r])
-    for c in flat:  # un optional mancante è un avviso, non un guasto
-        if c["level"] == "optional" and c["status"] == "fail":
+    for c in flat:  # un optional mancante è un avviso, non un guasto (non uno installato ma rotto: keep_fail)
+        if c["level"] == "optional" and c["status"] == "fail" and not c.pop("keep_fail", False):
             c["status"] = "warn"
     return flat
 

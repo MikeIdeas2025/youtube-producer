@@ -1,6 +1,6 @@
 # YouTube Producer con Codex
 
-Questa guida è per chi usa **Codex** di OpenAI al posto di Claude Code: l'app ChatGPT per Mac (dove Codex è una delle modalità) oppure la **Codex CLI** nel Terminale. Il plugin è lo stesso e arriva dalla stessa repo privata: stesse skill, stesso toolkit locale (`yt-*`), stessi profili, brand e cartelle di lavoro, stessi gate G1 e G2. **Non pubblica mai nulla**: caricare il video, impostare le thumbnail e lanciare un test A/B restano compiti tuoi, in YouTube Studio (G3).
+Questa guida è per chi usa **Codex** di OpenAI al posto di Claude Code: l'app ChatGPT per Mac (dove Codex è una delle modalità) oppure la **Codex CLI** nel Terminale. Il plugin è lo stesso e arriva dalla stessa repo, che è pubblica: stesse skill, stesso toolkit locale (`yt-*`), stessi profili, brand e cartelle di lavoro, stessi gate G1 e G2. **Non pubblica mai nulla**: caricare il video, impostare le thumbnail e lanciare un test A/B restano compiti tuoi, in YouTube Studio (G3).
 
 Cosa fa il plugin, come sono fatti i profili dei canali, i brand, la configurazione e l'accesso a Google lo spiega il [README](README.md): qui c'è solo quello che in Codex cambia. Dove il README scrive `/youtube:<skill>`, in Codex scrivi **`$youtube:<skill>`**.
 
@@ -75,21 +75,11 @@ Le istruzioni sono state provate con la Codex CLI 0.155.0-alpha.16, quella inclu
 
   L'estensione di Codex per VS Code o Cursor non supporta i plugin, e le attività cloud di Codex non vedono il tuo Mac: per questo plugin servono l'app o la CLI.
 - **Un piano ChatGPT che include Codex**: Plus, Pro, Business, Enterprise o Edu. Con Free e Go, Codex c'è solo nell'app desktop, con un modello più piccolo e non ancora per tutti: basta per una prova, non per lavorare su episodi interi. Su Business, Enterprise ed Edu l'amministratore può limitare plugin, marketplace e hook: se qualcosa non compare, chiedi a lui.
-- **GitHub CLI** (`gh`) collegata all'account invitato sulla repo privata `MikeIdeas2025/youtube-producer`, come per Claude Code. Codex clona la repo senza poterti chiedere la password, quindi le credenziali devono già funzionare: è il compito di `gh auth setup-git`.
+- **Nessun account GitHub per installare**: la repo `MikeIdeas2025/youtube-producer` è pubblica e Codex la clona senza credenziali. La GitHub CLI (`gh`) ti serve solo per le segnalazioni e per le proposte di miglioramento ([Come impara](#come-impara)).
 
 ## Installazione con la CLI
 
-**1. Accetta l'invito.** Ti arriva un'email da GitHub («invited you to collaborate on MikeIdeas2025/youtube-producer»). Accettalo dall'email oppure da https://github.com/MikeIdeas2025/youtube-producer/invitations, con l'account a cui è stato mandato. L'invito scade dopo 7 giorni: se è scaduto, chiedi di rimandarlo.
-
-**2. Collega GitHub al terminale.**
-
-```bash
-brew install gh          # se non ce l'hai
-gh auth login            # GitHub.com → HTTPS → accedi dal browser con l'account invitato
-gh auth setup-git        # così git, e quindi Codex, clonano la repo privata con le tue credenziali
-```
-
-**3. Installa Codex e accedi.**
+**1. Installa Codex e accedi.**
 
 ```bash
 brew install --cask codex
@@ -97,7 +87,7 @@ codex --version          # 0.155 o successiva
 codex                    # al primo avvio scegli «Sign in with ChatGPT»; poi esci con /exit
 ```
 
-**4. Aggiungi il marketplace e installa il plugin.**
+**2. Aggiungi il marketplace e installa il plugin.**
 
 ```bash
 codex plugin marketplace add MikeIdeas2025/youtube-producer
@@ -105,9 +95,9 @@ codex plugin add youtube@youtube-producer
 codex plugin list        # youtube@youtube-producer deve risultare installato e abilitato
 ```
 
-Se usi una chiave SSH dell'account invitato, il primo comando può essere anche `codex plugin marketplace add git@github.com:MikeIdeas2025/youtube-producer.git`.
+Se preferisci SSH (con una tua chiave GitHub che funziona), il primo comando può essere anche `codex plugin marketplace add git@github.com:MikeIdeas2025/youtube-producer.git`.
 
-**5. Apri Codex nella cartella di lavoro.**
+**3. Apri Codex nella cartella di lavoro.**
 
 ```bash
 mkdir -p ~/youtube-studio
@@ -116,9 +106,9 @@ codex -C ~/youtube-studio --sandbox workspace-write
 
 Al primo avvio in una cartella Codex chiede «Trust this folder?»: scegli **Trust and continue**. Il flag `--sandbox workspace-write` tiene la modalità in cui i comandi del toolkit possono scrivere nelle cartelle permesse anche finché la cartella non è stata approvata; è la stessa modalità «Chiedi approvazione» dell'app ([Permessi e sandbox](#permessi-e-sandbox)).
 
-**6. Approva gli hook del plugin.** All'avvio Codex mostra la finestra «Hooks need review». Scegli **Trust all and continue**, oppure prima **Review hooks** per vedere cosa lanciano (`guard.sh` e `session-hint.sh`, dentro il plugin). Se la finestra non compare o l'hai saltata, li ritrovi più tardi con `/hooks`.
+**4. Approva gli hook del plugin.** All'avvio Codex mostra la finestra «Hooks need review». Scegli **Trust all and continue**, oppure prima **Review hooks** per vedere cosa lanciano (`guard.sh` e `session-hint.sh`, dentro il plugin). Se la finestra non compare o l'hai saltata, li ritrovi più tardi con `/hooks`.
 
-**7. Lancia il setup.**
+**5. Lancia il setup.**
 
 ```
 $youtube:setup
@@ -128,21 +118,19 @@ Il resto è in [Primo setup](#primo-setup).
 
 ## Installazione con l'app
 
-**1–2. Invito e GitHub**: come ai punti 1 e 2 della [CLI](#installazione-con-la-cli). Servono anche per l'app, perché anche l'app clona la repo con git.
+**1. Installa l'app ChatGPT per Mac** da https://chatgpt.com/download/ e accedi con il tuo account ChatGPT.
 
-**3. Installa l'app ChatGPT per Mac** da https://chatgpt.com/download/ e accedi con il tuo account ChatGPT.
-
-**4. Aggiungi il marketplace.** Apri **Plugin** (*Plugins*), premi **Aggiungi** (*Add*) e scegli **Aggiungi marketplace** (*Add a marketplace*). Nella finestra «Aggiungi marketplace di plugin» (*Add plugin marketplace*), nel campo **Origine** (*Source*) scrivi `MikeIdeas2025/youtube-producer` (oppure `git@github.com:MikeIdeas2025/youtube-producer.git` se usi SSH), lascia vuoti **Riferimento Git** (*Git ref*) e **Percorsi selettivi** (*Sparse paths*) e conferma con **Aggiungi marketplace** (*Add marketplace*).
+**2. Aggiungi il marketplace.** Apri **Plugin** (*Plugins*), premi **Aggiungi** (*Add*) e scegli **Aggiungi marketplace** (*Add a marketplace*). Nella finestra «Aggiungi marketplace di plugin» (*Add plugin marketplace*), nel campo **Origine** (*Source*) scrivi `MikeIdeas2025/youtube-producer` (oppure `git@github.com:MikeIdeas2025/youtube-producer.git` se usi SSH), lascia vuoti **Riferimento Git** (*Git ref*) e **Percorsi selettivi** (*Sparse paths*) e conferma con **Aggiungi marketplace** (*Add marketplace*).
 
 Se non trovi la voce, fai lo stesso dal Terminale: l'app legge la stessa configurazione della CLI (`~/.codex/config.toml`). Con la CLI installata: `codex plugin marketplace add MikeIdeas2025/youtube-producer`. Senza CLI puoi usare quella che è dentro l'app: `/Applications/ChatGPT.app/Contents/Resources/codex plugin marketplace add MikeIdeas2025/youtube-producer`. Poi riavvia l'app.
 
-**5. Installa il plugin.** In **Plugin** scegli il marketplace **YouTube Producer**, apri il plugin **YouTube Producer** e installalo (**Installa plugin**, *Install plugin*, oppure il pulsante **+**).
+**3. Installa il plugin.** In **Plugin** scegli il marketplace **YouTube Producer**, apri il plugin **YouTube Producer** e installalo (**Installa plugin**, *Install plugin*, oppure il pulsante **+**).
 
-**6. Approva gli hook.** Nella pagina del plugin, la sezione **Hook** (*Hooks*) dice «3 hook devono essere esaminati prima di poter essere eseguiti» (*3 hooks need review before they can run*). Con **Rivedi** (*Review*) vedi cosa lanciano (`guard.sh` e `session-hint.sh`, dentro il plugin); poi scegli **Autorizza tutti** (*Trust all*).
+**4. Approva gli hook.** Nella pagina del plugin, la sezione **Hook** (*Hooks*) dice «3 hook devono essere esaminati prima di poter essere eseguiti» (*3 hooks need review before they can run*). Con **Rivedi** (*Review*) vedi cosa lanciano (`guard.sh` e `session-hint.sh`, dentro il plugin); poi scegli **Autorizza tutti** (*Trust all*).
 
-**7. Riavvia l'app** (Cmd+Q e riaprila).
+**5. Riavvia l'app** (Cmd+Q e riaprila).
 
-**8. Apri la cartella di lavoro e lancia il setup.** Crea la cartella se non c'è (`mkdir -p ~/youtube-studio` nel Terminale), aprila nell'app come cartella del progetto, scegli **Codex** (non Chat o Work: lì il toolkit locale e gli hook del plugin non girano), lascia i permessi su **Chiedi approvazione** (*Ask for approval*) e scrivi in una **Nuova chat** (*New chat*):
+**6. Apri la cartella di lavoro e lancia il setup.** Crea la cartella se non c'è (`mkdir -p ~/youtube-studio` nel Terminale), aprila nell'app come cartella del progetto, scegli **Codex** (non Chat o Work: lì il toolkit locale e gli hook del plugin non girano), lascia i permessi su **Chiedi approvazione** (*Ask for approval*) e scrivi in una **Nuova chat** (*New chat*):
 
 ```
 $youtube:setup
@@ -152,7 +140,7 @@ $youtube:setup
 
 `$youtube:setup` fa in Codex quello che fa in Claude Code, con tre differenze: l'installazione si lancia di solito dal Terminale (2), i comandi `yt-*` hanno bisogno di una riga nel profilo della shell (3) e la sandbox di Codex ha bisogno di sapere quali cartelle il toolkit può scrivere (4). **Alle domande del setup rispondi cominciando con `$youtube:setup`** (per esempio `$youtube:setup sì, aggiungi la riga`): Codex non tiene attiva una skill da un messaggio all'altro.
 
-**1. Controlli e piano.** Controlla i requisiti (al posto di Claude Code, la versione di Codex) e ti mostra il piano di installazione, con le dimensioni e gli extra utili ai tuoi canali, senza toccare nulla. Gli extra sono Senko, BiRefNet (nel piano compare come rembg) e MediaPipe, ognuno con il suo OK, come nella tabella del [README](README.md#installazione) (punto 6). I plugin HyperFrames e `/watch` sono di Claude Code e in Codex non ci sono: il setup lo dice e passa oltre.
+**1. Controlli e piano.** Controlla i requisiti (al posto di Claude Code, la versione di Codex) e ti mostra il piano di installazione, con le dimensioni e gli extra utili ai tuoi canali, senza toccare nulla. Gli extra sono Senko, BiRefNet (nel piano compare come rembg), MediaPipe e rea-video (`yt-reverse`), ognuno con il suo OK, come nella tabella del [README](README.md#installazione) (punto 4). I plugin HyperFrames e `/watch` sono di Claude Code e in Codex non ci sono: il setup lo dice e passa oltre.
 
 **2. Installazione del toolkit.** Installa le formule Homebrew (`ffmpeg-full`, `whisper-cpp`, `yt-dlp`, `auto-editor`), i modelli di trascrizione, l'ambiente Python, i pacchetti Node per Playwright e Remotion e `thumbvision`: diversi GB scaricati dalla rete, che finiscono anche fuori dalle cartelle che la sandbox lascia scrivere. Per questo hai due strade:
 
@@ -161,8 +149,8 @@ $youtube:setup
   ```bash
   bash ~/.codex/plugins/cache/youtube-producer/youtube/*/scripts/yt/install.sh --codex          # piano, non cambia nulla
   bash ~/.codex/plugins/cache/youtube-producer/youtube/*/scripts/yt/install.sh --codex --yes    # installa
-  # con gli extra, per esempio tutti e tre:
-  bash ~/.codex/plugins/cache/youtube-producer/youtube/*/scripts/yt/install.sh --codex --yes --with-senko --with-rembg --with-mediapipe
+  # con gli extra, per esempio tutti e quattro:
+  bash ~/.codex/plugins/cache/youtube-producer/youtube/*/scripts/yt/install.sh --codex --yes --with-senko --with-rembg --with-mediapipe --with-reverse
   ```
 
   Ci vogliono diversi minuti. Rilanciarla è sicuro: installa solo ciò che manca. **Quando ha finito, torna nella conversazione di Codex e scrivi `$youtube:setup`**: riprende da dove sei arrivato (riga PATH, cartelle scrivibili, domande di configurazione).
@@ -242,6 +230,7 @@ Il blocco vale per tutte le tue sessioni di Codex in quella modalità, ma apre s
 - Se Codex propone di ricordare il prefisso, puoi accettarlo per un comando `yt-*` preciso (per esempio `yt-transcribe`); mai per comandi generici come `bash`, `python3`, `node` o `curl`.
 - Fuori dalla sandbox restano il guard e le tue approvazioni: per quei comandi la sandbox non protegge niente.
 - Configurazione, apprendimento, capitoli e note (`yt-config`, `yt-learn`, `yt-new`, `yt-chapters`, `yt-pack`…) restano dentro la sandbox, con le cartelle scrivibili qui sopra.
+- `yt-reverse` (l'extra rea-video, [README](README.md#smontare-un-video-di-riferimento-rea-video)) è un comando del toolkit come gli altri e in Codex funziona allo stesso modo. Usa solo la CPU, niente GPU, encoder o Chrome, e legge i suoi modelli dalla cartella dei dati del plugin (la sandbox può leggerla). Dentro la sandbox, però, parte solo se la sandbox non lascia scrivere in nessuna cartella del vault né nelle cartelle sincronizzate (iCloud, `~/Library/CloudStorage`): con le cartelle delle note del vault tra le `writable_roots` (il blocco qui sopra, se usi un vault) si ferma con exit 2 e il Producer ti chiede di approvarlo **fuori dalla sandbox**, dove `yt-reverse` si chiude nella sua sandbox di macOS. Non l'abbiamo ancora provato dentro la sandbox vera di Codex (solo con `sandbox-exec`). In una prova che simulava la cartella dei dati in sola lettura, `decompose` ha funzionato; `tiles`, `frames` e `moments` invece trovano il video solo se il pacchetto è stato fatto con `--clip`, e l'agente lo passa sempre. Se fallisce solo dentro Codex, segnalacelo e approvalo fuori dalla sandbox.
 - Per controllare le cartelle scrivibili scrivi `$youtube:setup doctor` in una conversazione di Codex: lì il doctor gira con i permessi veri della tua sessione. Non usare `codex sandbox` per questo controllo: con `-P :workspace` (provata con Codex 0.155) ignora il blocco delle cartelle scrivibili e dà per negate anche le cartelle che hai aperto.
 - `codex sandbox` serve solo a vedere perché un comando su video o immagini fallisce dentro la sandbox: nel Terminale, `codex sandbox -P :workspace -C ~/youtube-studio --log-denials -- <comando>`. La documentazione di OpenAI scrive invece `codex sandbox macos --log-denials <comando>`, che con la 0.155 non funziona: se una forma dà errore, prova l'altra. Se un comando che non è in questo elenco fallisce solo dentro Codex, segnalacelo.
 
@@ -249,7 +238,7 @@ Il blocco vale per tutte le tue sessioni di Codex in quella modalità, ma apre s
 
 Il **guard** (`guard.sh`) è il controllo sui comandi che il plugin porta con sé. In Codex è un hook vero del plugin, come in Claude Code, ma funziona in modo diverso.
 
-**Cosa installa il plugin.** Tre hook: uno controlla ogni comando di shell, ogni modifica ai file e ogni strumento MCP prima che parta; uno legge i tuoi messaggi per capire quando cominci a usare YouTube Producer; uno, all'avvio, ti avvisa se manca il setup o se va rifatto. Codex non fa girare gli hook di un plugin finché non li approvi ([CLI](#installazione-con-la-cli), punto 6; [app](#installazione-con-lapp), punto 6). Se dopo un aggiornamento Codex ti chiede di nuovo di approvarli, segnalacelo: non dovrebbe succedere.
+**Cosa installa il plugin.** Tre hook: uno controlla ogni comando di shell, ogni modifica ai file e ogni strumento MCP prima che parta; uno legge i tuoi messaggi per capire quando cominci a usare YouTube Producer; uno, all'avvio, ti avvisa se manca il setup o se va rifatto. Codex non fa girare gli hook di un plugin finché non li approvi ([CLI](#installazione-con-la-cli), punto 4; [app](#installazione-con-lapp), punto 4). Se dopo un aggiornamento Codex ti chiede di nuovo di approvarli, segnalacelo: non dovrebbe succedere.
 
 **Quando si accende.** Codex non dice all'hook chi sta lanciando un comando, quindi il guard si accende **per conversazione**, al primo segno di lavoro di YouTube Producer: un messaggio con `$youtube:`, un comando del toolkit, un file dello studio o della configurazione. Da lì vale per tutta la conversazione, anche per richieste che con YouTube non c'entrano: per altro lavoro apri una conversazione nuova. Il vault da solo non lo accende, quindi le tue note Obsidian in altre conversazioni restano libere.
 
@@ -354,7 +343,7 @@ Lavorano nel tuo clone della repo (`repo_path`, default `~/youtube-producer`; se
 | Cosa | Dove |
 |---|---|
 | Plugin installato | `~/.codex/plugins/cache/youtube-producer/youtube/<versione>/` (non modificarlo: si sovrascrive al primo aggiornamento) |
-| Dipendenze (venv, Node, thumbvision, MediaPipe) e shim dei comandi `yt-*` | `~/.codex/plugins/data/youtube-youtube-producer/` |
+| Dipendenze (venv, Node, thumbvision, MediaPipe; per rea-video `venv-rea/`, `models/rea/`, `rea-home/`) e shim dei comandi `yt-*` | `~/.codex/plugins/data/youtube-youtube-producer/` |
 | Modelli di trascrizione | `~/.whisper-models/` |
 | Extra Senko e BiRefNet | `~/.venvs/senko/`, `~/.venvs/rembg/` |
 | Configurazione, profili, glossari e brand | `~/.config/youtube-producer/` |
@@ -377,9 +366,9 @@ Il comando si lancia nel Terminale anche se usi solo l'app; senza CLI usa quella
 
 | Problema | Cosa fare |
 |---|---|
-| `$youtube:…` non compare o Codex non lo riconosce | Riavvia l'app (nella CLI apri una sessione nuova). Poi `codex plugin list`: `youtube@youtube-producer` deve essere installato e abilitato (nella CLI, `/plugins` e barra spaziatrice sul plugin per abilitarlo). Se manca, ripeti il punto 4 dell'installazione. Nell'app controlla di essere in Codex, non in Chat o Work. Ricorda che Codex sceglie in automatico soltanto `$youtube:producer`: le altre skill vanno scritte |
-| «Repository not found», o il marketplace non si aggiunge | Non hai accettato l'invito, l'hai accettato con un altro account GitHub, oppure manca `gh auth setup-git`. Controlla con `gh repo view MikeIdeas2025/youtube-producer`. Codex non può chiederti la password: le credenziali devono già funzionare |
-| Il clone via SSH fallisce («Permission denied (publickey)») | Hai una chiave SSH di un altro account: usa la forma `MikeIdeas2025/youtube-producer` (HTTPS) dopo `gh auth setup-git` |
+| `$youtube:…` non compare o Codex non lo riconosce | Riavvia l'app (nella CLI apri una sessione nuova). Poi `codex plugin list`: `youtube@youtube-producer` deve essere installato e abilitato (nella CLI, `/plugins` e barra spaziatrice sul plugin per abilitarlo). Se manca, ripeti il punto 2 dell'installazione. Nell'app controlla di essere in Codex, non in Chat o Work. Ricorda che Codex sceglie in automatico soltanto `$youtube:producer`: le altre skill vanno scritte |
+| «Repository not found», o il marketplace non si aggiunge | Controlla di aver scritto `MikeIdeas2025/youtube-producer` senza errori e di essere in rete: la repo è pubblica e non chiede credenziali. Prova ad aprire https://github.com/MikeIdeas2025/youtube-producer nel browser |
+| Il clone via SSH fallisce («Permission denied (publickey)») | Usa la forma `MikeIdeas2025/youtube-producer` (HTTPS), che non chiede credenziali. Se git la trasforma comunque in SSH, hai una regola `insteadOf` (`git config --global --get-regexp insteadOf`): toglila o sistema la chiave |
 | All'avvio Codex dice che degli hook vanno rivisti | Sono quelli del plugin: approvali (CLI: finestra «Hooks need review» → **Trust all and continue**, oppure `/hooks`; app: pagina del plugin → **Hook** → **Autorizza tutti**, *Trust all*), poi una conversazione nuova |
 | Il Producer dice che il guard non è attivo (`codex_guard` con `"active": false`) e non lancia comandi | Gli hook non sono approvati o non girano più (`"reason": "stale"`: per esempio da riapprovare dopo un aggiornamento). Approvali e apri una conversazione nuova. Se lavori in un'organizzazione che permette solo gli hook gestiti dall'amministratore, gli hook dei plugin non girano mai: chiedi all'amministratore, oppure usa il plugin con Claude Code |
 | `yt-config: command not found` (o un altro `yt-*`) | Manca la riga PATH, oppure l'app non è stata riavviata (nella CLI: sessione vecchia). Se gli shim non ci sono, `$youtube:setup install`. Senza riga PATH il Producer usa il percorso completo `~/.codex/plugins/data/youtube-youtube-producer/shims/yt-…`. Nel Terminale la riga vale per le finestre aperte dopo (`source ~/.zprofile` in quella aperta) |

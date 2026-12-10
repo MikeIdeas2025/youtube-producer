@@ -438,7 +438,7 @@ def test_claude_symlinks_and_yt_config_unchanged():
     links = [p for p in PLUGIN.rglob("*") if p.is_symlink() and not SKIP_DIRS & set(p.parts)]
     if not links:
         raise Skip("copia senza symlink (installata da Codex): i comandi di Claude Code non ci sono")
-    assert len(links) == 60, len(links)
+    assert len(links) == 62, len(links)
     assert {os.readlink(p) for p in links} == {"../scripts/yt/bin/_run", "_run", "../scripts/yt/install.sh"}, \
         {os.readlink(p) for p in links}
     r = run([PLUGIN / "bin" / "yt-config"], YT_DATA=TMP / "claude-data")

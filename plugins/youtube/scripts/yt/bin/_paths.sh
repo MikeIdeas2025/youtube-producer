@@ -70,7 +70,7 @@ yt_codex_guard_dir() {
 }
 
 # File che determinano il setup (stessa lista di lib/config.py FINGERPRINT_FILES).
-YT_FINGERPRINT_FILES="install.sh pyproject.toml uv.lock node/package-lock.json remotion/package-lock.json swift/thumbvision.swift"
+YT_FINGERPRINT_FILES="install.sh pyproject.toml uv.lock node/package-lock.json remotion/package-lock.json swift/thumbvision.swift setup/rea-pins.json setup/rea-requirements-macos-arm64.txt"
 
 # yt_fingerprint → sha256 dell'elenco «<sha256>  <file>» (file mancante = «-»), identico a config.setup_fingerprint().
 yt_fingerprint() {
