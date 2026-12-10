@@ -553,7 +553,8 @@ def check_guard() -> dict:
     if not _exe(guard):
         return R(name, level, "fail", f"non eseguibile: chmod +x {guard}")
     try:
-        proc = subprocess.run([str(guard), "--selftest"], capture_output=True, text=True, timeout=20)
+        # il selftest ha più di mille righe (7-16 s su un Mac, di più con la macchina carica): 120 s è solo un tetto
+        proc = subprocess.run([str(guard), "--selftest"], capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return R(name, level, "fail", f"autotest non eseguibile: {exc}")
     last = (proc.stdout.strip().splitlines() or ["?"])[-1]
